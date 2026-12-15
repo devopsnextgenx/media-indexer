@@ -1,0 +1,68 @@
+<div class="results-toolbar">
+                <div class="downloads-filter-group">
+                    <label for="downloads-status-filter" class="results-sort-label">Status Filter:</label>
+                    <select id="downloads-status-filter" class="results-sort-select">
+                        <option value="all">All Statuses</option>
+                        <option value="pending">Pending</option>
+                        <option value="downloading">Downloading</option>
+                        <option value="completed">Completed</option>
+                        <option value="failed">Failed</option>
+                    </select>
+                    <button id="btn-refresh-downloads" class="btn btn-secondary" title="Refresh Downloads">
+                        &#8635; Refresh
+                    </button>
+                </div>
+
+                <div class="sort-controls">
+                    <span id="downloads-count" class="results-count"></span>
+                    <label for="downloads-sort" class="results-sort-label">Sort by:</label>
+                    <select id="downloads-sort" class="results-sort-select">
+                        <option value="created_at">Date Added</option>
+                        <option value="title">Title</option>
+                        <option value="status">Status</option>
+                    </select>
+                    <button id="downloads-sort-dir" class="btn btn-secondary" data-dir="desc">&#8595; Desc</button>
+                </div>
+            </div>
+
+            <section class="results-container">
+                <table class="vscode-table">
+                    <colgroup>
+                        <col style="width: 2%">      <!-- # -->
+                        <col style="width: 9%">       <!-- Thumbnail -->
+                        <col style="width: 25%">       <!-- Title -->
+                        <col style="width: 25%">       <!-- URL / Details -->
+                        <col style="width: 10%">       <!-- Actress -->
+                        <col style="width: 4%">        <!-- Quality -->
+                        <col style="width: 4%">        <!-- Size -->
+                        <col style="width: 5%">       <!-- Added At -->
+                        <col style="width: 9%">        <!-- Status -->
+                        <col style="width: 7%">     <!-- Actions -->
+                    </colgroup>
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>Thumbnail</th>
+                            <th>Title</th>
+                            <th class="col-details">URL / Details</th>
+                            <th>Actress</th>
+                            <th>Quality</th>
+                            <th>size</th>
+                            <th>Added At</th>
+                            <th>Status</th>
+                            <th class="col-actions">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="downloads-body">
+                        <tr>
+                            <td colspan="10" class="empty-state">Loading downloads...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </section>
+
+            <div class="downloads-pagination">
+                <button id="downloads-prev-page" class="btn btn-secondary" disabled>&#8592; Previous</button>
+                <span id="downloads-page-info" class="results-count"></span>
+                <button id="downloads-next-page" class="btn btn-secondary" disabled>Next &#8594;</button>
+            </div>

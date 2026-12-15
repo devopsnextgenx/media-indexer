@@ -1595,6 +1595,64 @@ class MySQLDatabase:
     # ----------------------------------------------------------------------
     # Download tracker methods (unchanged)
     # ----------------------------------------------------------------------
+    # Whitelist of sortable columns for the Downloads Manager listing.
+    # "created_at" is an alias of "updated_at": the table tracks a single
+    # timestamp which doubles as the entry's added/last-updated time.
+    _DOWNLOAD_SORT_COLUMNS = {
+        "created_at": "updated_at",
+        "updated_at": "updated_at",
+        "title": "title",
+        "status": "status",
+        "size": "size",
+    }
+
+    def get_download_page(self, status: str = None, sort_by: str = "created_at",
+                          sort_dir: str = "desc", limit: int = 25,
+                          offset: int = 0) -> dict:
+        """Fetch one page of download_tracker entries, newest first by default.
+
+        Returns {"items": [...], "total": N} where `total` counts the rows
+        matching the optional `status` filter (None/"all" disables it). The
+        sort column is resolved through `_DOWNLOAD_SORT_COLUMNS`; anything
+        unknown falls back to `updated_at` so the query can never be
+        injected with an arbitrary column name.
+        """
+        empty = {"items": [], "total": 0}
+        if not self.enabled:
+            return empty
+        conn = self._get_connection()
+        if not conn:
+            return empty
+        try:
+            where = ""
+            params: list = []
+            if status and status.strip().lower() != "all":
+                where = " WHERE status = %s"
+                params.append(status.strip().upper())
+
+            sort_column = self._DOWNLOAD_SORT_COLUMNS.get((sort_by or "").lower(), "updated_at")
+            sort_direction = "ASC" if str(sort_dir).lower() == "asc" else "DESC"
+
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "SELECT entry, status, updated_at, title, size, thumbnail, "
+                    f"processor, service_host FROM download_tracker{where} "
+                    f"ORDER BY {sort_column} {sort_direction}, entry ASC "
+                    "LIMIT %s OFFSET %s",
+                    (*params, limit, offset),
+                )
+                items = cursor.fetchall()
+                cursor.execute(
+                    f"SELECT COUNT(*) AS total FROM download_tracker{where}",
+                    params,
+                )
+                total = (cursor.fetchone() or {}).get("total", 0)
+            conn.close()
+            return {"items": items, "total": total}
+        except Exception as e:
+            logger.error(f"Failed to fetch download entries page: {e}")
+            return empty
+
     def add_or_update_download_entry(self, entry: str, title: str) -> str:
         if not self.enabled:
             return "DISABLED"

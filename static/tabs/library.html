@@ -1,0 +1,51 @@
+<div class="library-toolbar">
+                <div id="library-breadcrumb" class="library-breadcrumb">
+                    <span class="breadcrumb-item active" data-mount="all" data-path="">All Mounts</span>
+                </div>
+
+                <div class="library-search-box" id="library-search-box">
+                    <svg class="library-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="11" cy="11" r="8"></circle>
+                        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                    </svg>
+                    <input type="text" id="library-search-input" class="library-search-input" placeholder="Search this folder&hellip;" autocomplete="off" spellcheck="false">
+                    <span id="library-search-count" class="library-search-count"></span>
+                    <button id="library-search-clear" class="library-search-clear hidden" title="Clear search" type="button">&times;</button>
+                </div>
+
+                <div class="library-toolbar-controls">
+                    <span id="library-count" class="results-count"></span>
+
+                    <!-- Playback actions using icon buttons -->
+                    <div class="library-playback-group" id="library-playback-group">
+                        <button id="library-play-folder" class="btn-icon-action btn-play" title="Play all files in folder">▶</button>
+                        <button id="library-shuffle" class="btn-icon-action" title="Shuffle Playback">🔀</button>
+                        <button id="library-loop" class="btn-icon-action" data-mode="off" title="Loop: off">🔁</button>
+                    </div>
+
+                    <label class="results-sort-label" for="library-sort">Sort:</label>
+                    <select id="library-sort" class="results-sort-select">
+                        <option value="name">Name</option>
+                        <option value="size">Size</option>
+                        <option value="resolution">Resolution</option>
+                        <option value="duration">Duration</option>
+                    </select>
+                    <button id="library-sort-dir" class="btn-icon-action" data-dir="asc" title="Toggle Sort Direction">↑ Asc</button>
+
+                    <div class="card-size-group" id="card-size-group">
+                        <button class="card-size-btn" data-size="xs">XS</button>
+                        <button class="card-size-btn" data-size="s">S</button>
+                        <button class="card-size-btn active" data-size="m">M</button>
+                        <button class="card-size-btn" data-size="l">L</button>
+                        <button class="card-size-btn" data-size="xl">XL</button>
+                    </div>
+
+                    <button id="btn-library-refresh" class="btn-icon-action" title="Refresh Folder Content">↻</button>
+                </div>
+            </div>
+
+            <section class="library-grid-container">
+                <div id="library-grid" class="library-grid" style="--card-size: 150px;"></div>
+                <div id="library-sentinel" class="library-sentinel"></div>
+                <div id="library-loading" class="library-loading hidden">Loading&hellip;</div>
+            </section>

@@ -106,7 +106,7 @@
 }
 
 /* Auto-hide chrome in fullscreen (JS toggles .chrome-hidden on .player-shell
-   after 3s idle — see app.js showChrome()). This is the rule that actually
+   after 3s idle — see js/shared/app.js showChrome()). This is the rule that actually
    hides the bars; without it the JS class was added/removed with no visible
    effect beyond the cursor. pointer-events:none so a "hidden" bar can't
    still intercept hover/click while invisible. */

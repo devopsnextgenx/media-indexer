@@ -785,52 +785,57 @@ class DownloadUpdate(BaseModel):
     status: str
 
 @app.get("/api/actions/downloads", tags=["Download Tracker"])
-def get_downloads():
+def get_downloads(
+    status: str = Query(None, description="Filter by status (e.g. PENDING, DOWNLOADING, COMPLETED, FAILED)"),
+    sort_by: str = Query("created_at", regex="^(created_at|updated_at|title|status|size)$"),
+    sort_dir: str = Query("desc", regex="^(asc|desc)$"),
+    limit: int = Query(10, ge=1, le=200, description="Page size; defaults to the 10 latest entries"),
+    offset: int = Query(0, ge=0, description="Entries to skip (page number * limit)"),
+):
+    """Returns one page of download tracker entries (newest added/updated first
+    by default) plus the total count so the UI can render prev/next buttons."""
     if not mysql_db_instance.enabled:
         raise HTTPException(status_code=503, detail="MySQL database is disabled")
-    
-    conn = mysql_db_instance._get_connection()
-    if not conn:
-        raise HTTPException(status_code=500, detail="Database connection failed")
-    
-    try:
-        with conn.cursor() as cursor:
-            cursor.execute("""
-                    SELECT entry, status, updated_at, title, size, thumbnail,
-                        processor, service_host
-                FROM download_tracker ORDER BY updated_at DESC
-            """)
-            rows = cursor.fetchall()
-            
-            # Map database columns to the structure expected by the frontend UI
-            results = []
-            for row in rows:
-                title = row.get("title", "") or ""
-                entry_text = row.get("entry", "")
-                parts = entry_text.split("|")
-                url = parts[0] if parts else entry_text
-                actress = parts[3] if len(parts) >= 4 else url
-                quality = parts[1] if len(parts) >= 2 else None
-                language = parts[2] if len(parts) >= 3 else None
-                size = row.get("size")
-                thumbnail = row.get("thumbnail")
-                results.append({
-                    "id": entry_text,  # Primary key string
-                    "title": title,
-                    "url": url,
-                    "actress": actress,
-                    "quality": quality,
-                    "language": language,
-                    "status": row.get("status", "PENDING"),
-                    "created_at": row.get("updated_at"),
-                    "size": size,
-                    "thumbnail": thumbnail,
-                    "processor": row.get("processor") or "legacy",
-                    "service_host": row.get("service_host"),
-                })
-            return results
-    finally:
-        conn.close()
+
+    page = mysql_db_instance.get_download_page(
+        status=status,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        limit=limit,
+        offset=offset,
+    )
+
+    # Map database columns to the structure expected by the frontend UI
+    results = []
+    for row in page["items"]:
+        title = row.get("title", "") or ""
+        entry_text = row.get("entry", "")
+        parts = entry_text.split("|")
+        url = parts[0] if parts else entry_text
+        actress = parts[3] if len(parts) >= 4 else url
+        quality = parts[1] if len(parts) >= 2 else None
+        language = parts[2] if len(parts) >= 3 else None
+        results.append({
+            "id": entry_text,  # Primary key string
+            "title": title,
+            "url": url,
+            "actress": actress,
+            "quality": quality,
+            "language": language,
+            "status": row.get("status", "PENDING"),
+            "created_at": row.get("updated_at"),
+            "size": row.get("size"),
+            "thumbnail": row.get("thumbnail"),
+            "processor": row.get("processor") or "legacy",
+            "service_host": row.get("service_host"),
+        })
+
+    return {
+        "items": results,
+        "total": page["total"],
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 @app.get("/api/actions/downloads/stream", tags=["Download Tracker"])

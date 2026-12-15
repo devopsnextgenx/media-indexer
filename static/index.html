@@ -6,6 +6,10 @@
     <title>Semantic Media Explorer</title>
     <link rel="stylesheet" href="/static/style.css">
     <link rel="stylesheet" href="/static/player.css">
+    <link rel="stylesheet" href="/static/css/tabs/library.css">
+    <link rel="stylesheet" href="/static/css/tabs/explorer.css">
+    <link rel="stylesheet" href="/static/css/tabs/duplicates.css">
+    <link rel="stylesheet" href="/static/css/tabs/downloads.css">
 </head>
 <body>
     <header class="vscode-header">
@@ -42,253 +46,13 @@
             <button id="tab-btn-downloads" class="tab-btn">Downloads Manager</button>
         </div>
 
-        <!-- Tab: Library View (breadcrumb folder/card browser) -->
-        <div id="tab-panel-library" class="tab-panel active">
-            <div class="library-toolbar">
-                <div id="library-breadcrumb" class="library-breadcrumb">
-                    <span class="breadcrumb-item active" data-mount="all" data-path="">All Mounts</span>
-                </div>
+        <div id="tab-panel-library" class="tab-panel active" data-tab="library"></div>
 
-                <div class="library-search-box" id="library-search-box">
-                    <svg class="library-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <circle cx="11" cy="11" r="8"></circle>
-                        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                    </svg>
-                    <input type="text" id="library-search-input" class="library-search-input" placeholder="Search this folder&hellip;" autocomplete="off" spellcheck="false">
-                    <span id="library-search-count" class="library-search-count"></span>
-                    <button id="library-search-clear" class="library-search-clear hidden" title="Clear search" type="button">&times;</button>
-                </div>
+        <div id="tab-panel-search" class="tab-panel" data-tab="explorer"></div>
 
-                <div class="library-toolbar-controls">
-                    <span id="library-count" class="results-count"></span>
+        <div id="tab-panel-duplicates" class="tab-panel" data-tab="duplicates"></div>
 
-                    <!-- Playback actions using icon buttons -->
-                    <div class="library-playback-group" id="library-playback-group">
-                        <button id="library-play-folder" class="btn-icon-action btn-play" title="Play all files in folder">▶</button>
-                        <button id="library-shuffle" class="btn-icon-action" title="Shuffle Playback">🔀</button>
-                        <button id="library-loop" class="btn-icon-action" data-mode="off" title="Loop: off">🔁</button>
-                    </div>
-
-                    <label class="results-sort-label" for="library-sort">Sort:</label>
-                    <select id="library-sort" class="results-sort-select">
-                        <option value="name">Name</option>
-                        <option value="size">Size</option>
-                        <option value="resolution">Resolution</option>
-                        <option value="duration">Duration</option>
-                    </select>
-                    <button id="library-sort-dir" class="btn-icon-action" data-dir="asc" title="Toggle Sort Direction">↑ Asc</button>
-
-                    <div class="card-size-group" id="card-size-group">
-                        <button class="card-size-btn" data-size="xs">XS</button>
-                        <button class="card-size-btn" data-size="s">S</button>
-                        <button class="card-size-btn active" data-size="m">M</button>
-                        <button class="card-size-btn" data-size="l">L</button>
-                        <button class="card-size-btn" data-size="xl">XL</button>
-                    </div>
-
-                    <button id="btn-library-refresh" class="btn-icon-action" title="Refresh Folder Content">↻</button>
-                </div>
-            </div>
-
-            <section class="library-grid-container">
-                <div id="library-grid" class="library-grid" style="--card-size: 150px;"></div>
-                <div id="library-sentinel" class="library-sentinel"></div>
-                <div id="library-loading" class="library-loading hidden">Loading&hellip;</div>
-            </section>
-        </div>
-
-        <!-- Tab: Media Explorer View -->
-        <div id="tab-panel-search" class="tab-panel">
-            <!-- Live SSE Progress / Status Stream -->
-            <section id="scan-console" class="scan-console hidden">
-                <div class="scan-console-head">
-                    <div id="scan-status-text" class="scan-status">Ready...</div>
-                    <div class="scan-console-tools">
-                        <input type="search" id="scan-log-filter" class="scan-log-filter" placeholder="Search messages..." />
-                        <span id="scan-log-count" class="scan-log-count">0 / 0</span>
-                        <label class="scan-log-toggle">
-                            <input type="checkbox" id="scan-log-autoscroll" checked /> Auto-scroll
-                        </label>
-                        <button id="scan-log-clear" class="btn btn-secondary">Clear</button>
-                        <button id="scan-log-hide" class="btn btn-secondary">Hide</button>
-                    </div>
-                </div>
-                <div class="scan-progress-track"><div id="scan-progress-fill" class="scan-progress-fill"></div></div>
-                <div id="scan-log" class="scan-log" tabindex="0"></div>
-            </section>
-
-            <div class="search-bar-container">
-                <div class="search-input-wrapper">
-                    <button id="search-history-btn" class="history-dropdown-btn" title="Search history">&#128338;&#9660;</button>
-                    <div id="search-history-menu" class="history-menu hidden"></div>
-                    <input type="search" id="search-input" placeholder="Search vector embeddings..." />
-                </div>
-                <button id="search-btn" class="btn btn-primary">Search</button>
-            </div>
-
-            <!-- Results Filter & Sort Toolbar -->
-            <div class="results-toolbar">
-                <div class="filter-tokens-container" id="filter-tokens-container">
-                    <button id="filter-history-btn" class="filter-history-btn" title="Filter history">&#128338;&#9660;</button>
-                    <div id="filter-history-menu" class="history-menu hidden"></div>
-                    <div class="filter-tokens-list" id="filter-tokens-list"></div>
-                    <input type="text" 
-                        id="results-filter-input" 
-                        class="filter-input-field" 
-                        placeholder="Filter (e.g., tag:Aditi quality=1080 duration>=4m)..." />
-                </div>
-
-                <!-- Grouped Sort Controls -->
-                <div class="sort-controls">
-                    <span id="results-count" class="results-count"></span>
-                    <label class="results-sort-label" for="results-sort">Sort by:</label>
-                    <select id="results-sort" class="results-sort-select">
-                        <option value="score">Score</option>
-                        <option value="title">Title</option>
-                        <option value="duration">Duration</option>
-                        <option value="size">Size</option>
-                    </select>
-                    <button id="results-sort-dir" class="btn btn-secondary" data-dir="desc">&#8595; Desc</button>
-                </div>
-            </div>
-
-            <section class="results-container">
-                <table class="vscode-table">
-                    <thead>
-                        <tr>
-                            <th class="col-thumb">Thumbnail</th>
-                            <th class="col-details">File Details</th>
-                            <th class="col-resolution">Resolution</th>
-                            <th class="col-duration">Duration</th>
-                            <th class="col-size">Size</th>
-                            <th class="col-score">Score</th>
-                            <th class="col-actions">Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody id="results-body">
-                        <tr>
-                            <td colspan="7" class="empty-state">Enter a search query to explore media items.</td>
-                        </tr>
-                    </tbody>
-                </table>
-            </section>
-        </div>
-
-        <!-- Tab: Duplicate Review View -->
-        <div id="tab-panel-duplicates" class="tab-panel">
-            <div class="results-toolbar">
-                <div class="duplicates-filter-group">
-                    <label class="results-sort-label" for="dup-reviewed-filter">Status:</label>
-                    <select id="dup-reviewed-filter" class="results-sort-select">
-                        <option value="all">All Groups</option>
-                        <option value="UNRESOLVED" selected>Unresolved</option>
-                        <option value="RESOLVED">Resolved</option>
-                    </select>
-
-                    <label class="results-sort-label" for="dup-candidate-filter">Candidates:</label>
-                    <select id="dup-candidate-filter" class="results-sort-select">
-                        <option value="all">All</option>
-                        <option value="PENDING">Pending</option>
-                        <option value="NOT_DUPLICATE">Marked Not Duplicate</option>
-                        <option value="DUPLICATE">Confirmed Duplicate</option>
-                    </select>
-
-                    <button id="btn-duplicates-refresh" class="btn-icon-action" title="Refresh duplicate groups">&#8635;</button>
-                </div>
-
-                <div class="sort-controls">
-                    <span id="duplicates-count" class="results-count"></span>
-                    <span id="duplicates-unresolved-total" class="badge-unresolved"></span>
-                    <label class="results-sort-label" for="duplicates-sort">Sort by:</label>
-                    <select id="duplicates-sort" class="results-sort-select">
-                        <option value="count">Candidate Count</option>
-                        <option value="updated_at">Last Updated</option>
-                        <option value="title">Title</option>
-                    </select>
-                    <button id="duplicates-sort-dir" class="btn btn-secondary" data-dir="desc">&#8595; Desc</button>
-                </div>
-            </div>
-
-            <section class="results-container">
-                <div id="duplicates-groups-container" class="duplicate-groups-container">
-                    <div class="empty-state">Open this tab to load duplicate groups.</div>
-                </div>
-                <div id="duplicates-sentinel" class="library-sentinel" style="display: block;"></div>
-            </section>
-        </div>
-
-        <!-- Tab: Downloads View -->
-        <div id="tab-panel-downloads" class="tab-panel">
-            <div class="results-toolbar">
-                <div class="downloads-filter-group">
-                    <label for="downloads-status-filter" class="results-sort-label">Status Filter:</label>
-                    <select id="downloads-status-filter" class="results-sort-select">
-                        <option value="all">All Statuses</option>
-                        <option value="pending">Pending</option>
-                        <option value="downloading">Downloading</option>
-                        <option value="completed">Completed</option>
-                        <option value="failed">Failed</option>
-                    </select>
-                    <button id="btn-refresh-downloads" class="btn btn-secondary" title="Refresh Downloads">
-                        &#8635; Refresh
-                    </button>
-                </div>
-
-                <div class="sort-controls">
-                    <span id="downloads-count" class="results-count"></span>
-                    <label for="downloads-sort" class="results-sort-label">Sort by:</label>
-                    <select id="downloads-sort" class="results-sort-select">
-                        <option value="created_at">Date Added</option>
-                        <option value="title">Title</option>
-                        <option value="status">Status</option>
-                    </select>
-                    <button id="downloads-sort-dir" class="btn btn-secondary" data-dir="desc">&#8595; Desc</button>
-                </div>
-            </div>
-
-            <section class="results-container">
-                <table class="vscode-table">
-                    <colgroup>
-                        <col style="width: 2%">      <!-- # -->
-                        <col style="width: 9%">       <!-- Thumbnail -->
-                        <col style="width: 25%">       <!-- Title -->
-                        <col style="width: 25%">       <!-- URL / Details -->
-                        <col style="width: 10%">       <!-- Actress -->
-                        <col style="width: 4%">        <!-- Quality -->
-                        <col style="width: 4%">        <!-- Size -->
-                        <col style="width: 5%">       <!-- Added At -->
-                        <col style="width: 9%">        <!-- Status -->
-                        <col style="width: 7%">     <!-- Actions -->
-                    </colgroup>
-                    <thead>
-                        <tr>
-                            <th>#</th>
-                            <th>Thumbnail</th>
-                            <th>Title</th>
-                            <th class="col-details">URL / Details</th>
-                            <th>Actress</th>
-                            <th>Quality</th>
-                            <th>size</th>
-                            <th>Added At</th>
-                            <th>Status</th>
-                            <th class="col-actions">Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody id="downloads-body">
-                        <tr>
-                            <td colspan="10" class="empty-state">Loading downloads...</td>
-                        </tr>
-                    </tbody>
-                </table>
-            </section>
-
-            <div class="downloads-pagination">
-                <button id="downloads-prev-page" class="btn btn-secondary" disabled>&#8592; Previous</button>
-                <span id="downloads-page-info" class="results-count"></span>
-                <button id="downloads-next-page" class="btn btn-secondary" disabled>Next &#8594;</button>
-            </div>
-        </div>
-    </main>
+        <div id="tab-panel-downloads" class="tab-panel" data-tab="downloads"></div>
 
     <!-- Modal for YT Download -->
     <div id="modal-yt" class="modal hidden">
@@ -453,6 +217,6 @@
         </div>
     </div>
 
-    <script src="/static/app.js"></script>
+    <script type="module" src="/static/js/shell.js"></script>
 </body>
 </html>

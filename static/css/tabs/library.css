@@ -1,0 +1,429 @@
+.library-toolbar {
+    padding: 6px 10px;
+    /* Stays pinned right below the sticky nav-tabs so search + breadcrumb
+       remain reachable while the grid below scrolls. */
+    position: sticky;
+    top: var(--nav-tabs-height, 42px);
+    z-index: 25;
+}
+
+
+
+.library-search-box {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: #181820;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    padding: 4px 8px;
+    flex: 1 1 220px;
+    min-width: 160px;
+    max-width: 320px;
+}
+
+
+
+.library-search-icon {
+    color: #888;
+    flex-shrink: 0;
+}
+
+
+
+.library-search-input {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text-primary);
+    font-size: 13px;
+}
+
+
+
+.library-search-input::placeholder {
+    color: #777;
+}
+
+
+
+.library-search-count {
+    font-size: 11px;
+    color: #999;
+    white-space: nowrap;
+}
+
+
+
+.library-search-clear {
+    background: transparent;
+    border: none;
+    color: #999;
+    cursor: pointer;
+    font-size: 16px;
+    line-height: 1;
+    padding: 0 2px;
+    flex-shrink: 0;
+}
+
+
+
+.library-search-clear:hover {
+    color: var(--text-active);
+}
+
+
+
+.library-search-clear.hidden {
+    display: none;
+}
+
+
+
+.library-breadcrumb {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    font-size: 13px;
+    min-width: 0;
+}
+
+
+
+.breadcrumb-item {
+    color: var(--accent-hover);
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: 3px;
+    white-space: nowrap;
+}
+
+
+
+.breadcrumb-item:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+
+
+.breadcrumb-item.active {
+    color: var(--text-active);
+    font-weight: bold;
+    cursor: default;
+}
+
+
+
+.breadcrumb-item.active:hover {
+    background: none;
+}
+
+
+
+.breadcrumb-sep {
+    color: #666;
+    padding: 0 1px;
+}
+
+
+
+.library-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(calc(var(--card-size, 150px) + 40px), 1fr));
+    gap: 14px;
+}
+
+
+
+.library-card {
+    background: var(--panel-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 5px;
+    overflow: hidden;
+    cursor: pointer;
+    user-select: none;
+    transition: border-color 0.15s, transform 0.1s;
+    content-visibility: auto;
+    contain-intrinsic-size: 220px 180px;
+}
+
+
+
+.library-card:hover {
+    border-color: var(--accent-hover);
+}
+
+
+
+/* Search filtering & highlighting (Library view) */
+.library-card.search-hidden {
+    display: none !important;
+}
+
+
+
+.library-search-highlight {
+    background: rgba(255, 196, 0, 0.35);
+    color: inherit;
+    border-radius: 2px;
+    padding: 0 1px;
+}
+
+
+
+/* Matched folders get a stronger visual callout since navigating into a
+   folder is the most common reason someone searches the library view. */
+.library-card.is-folder.search-match-folder {
+    border-color: #ffcc00;
+    box-shadow: 0 0 0 1px rgba(255, 204, 0, 0.5), 0 0 10px rgba(255, 204, 0, 0.25);
+}
+
+
+
+.library-card-thumb {
+    position: relative;
+    width: 100%;
+    height: var(--card-size, 150px);
+    background: #2a2a2a;
+    overflow: hidden;
+}
+
+
+
+.library-card-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+
+
+.library-card-body {
+    padding: 6px 8px;
+}
+
+
+
+.library-card-name {
+    font-size: 12px;
+    color: var(--text-active);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+
+
+.library-card-meta {
+    font-size: 10.5px;
+    color: #999;
+    display: flex;
+    gap: 6px;
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+
+
+.library-sentinel {
+    height: 1px;
+}
+
+
+
+.library-loading {
+    text-align: center;
+    padding: 14px;
+    color: #888;
+    font-size: 13px;
+}
+
+
+
+.library-empty {
+    grid-column: 1 / -1;
+    text-align: center;
+    padding: 30px;
+    color: #888;
+}
+
+
+
+.library-duplicates-section {
+    margin-top: 20px;
+    border-top: 1px solid var(--border-color);
+    padding-top: 10px;
+}
+
+
+
+.card-size-group {
+    display: flex;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    overflow: hidden;
+    height: 30px;
+    background: #181820;
+    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+
+
+.card-size-btn {
+    background: transparent;
+    color: #94a3b8;
+    border: none;
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 0 10px;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s ease;
+}
+
+
+
+.card-size-btn:last-child {
+    border-right: none;
+}
+
+
+
+.card-size-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #f1f5f9;
+}
+
+
+
+.card-size-btn.active {
+    background: linear-gradient(135deg, #0e639c 0%, #0284c7 100%);
+    color: #ffffff;
+    font-weight: 600;
+    box-shadow: 0 1px 6px rgba(14, 99, 156, 0.4);
+}
+
+
+
+.library-card-actions {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    display: flex;
+    gap: 4px;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    z-index: 2;
+}
+
+
+
+.library-card:hover .library-card-actions,
+.library-card:focus-within .library-card-actions {
+    opacity: 1;
+}
+
+@media (hover: none) {
+    .library-card-actions {
+        opacity: 1;
+    }}
+
+
+
+.library-tile-icon-btn {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color: #ddd;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+
+
+.library-tile-icon-btn.icon-rename:hover {
+    background: #4ec9b0;
+    border-color: #4ec9b0;
+    color: #121212;
+}
+
+
+
+.library-tile-icon-btn.icon-llm:hover {
+    background: #c586c0;
+    border-color: #c586c0;
+    color: #121212;
+}
+
+
+
+.library-tile-icon-btn.icon-delete:hover {
+    background: var(--danger-red);
+    border-color: var(--danger-red);
+    color: #fff;
+}
+
+
+
+.library-card-count-badge {
+    position: absolute;
+    bottom: 4px;
+    right: 4px;
+    background: rgba(0, 0, 0, 0.75);
+    color: var(--text-active);
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 8px;
+}
+
+
+
+.library-playback-group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+
+
+#library-shuffle:hover,
+#library-shuffle.active {
+    color: #c084fc;
+    border-color: rgba(192, 132, 252, 0.4);
+    background: rgba(192, 132, 252, 0.15);
+    box-shadow: 0 0 10px rgba(192, 132, 252, 0.3);
+}
+
+
+
+#library-loop:hover,
+#library-loop.active {
+    color: #38bdf8;
+    border-color: rgba(56, 189, 248, 0.4);
+    background: rgba(56, 189, 248, 0.15);
+    box-shadow: 0 0 10px rgba(56, 189, 248, 0.3);
+}
+
+
+
+#library-sort-dir:hover {
+    color: #a5b4fc;
+    border-color: rgba(165, 180, 252, 0.4);
+    background: rgba(99, 102, 241, 0.12);
+    box-shadow: 0 0 10px rgba(165, 180, 252, 0.3);
+}

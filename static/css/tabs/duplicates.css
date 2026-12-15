@@ -1,0 +1,342 @@
+.dup-tag {
+    display: inline-block;
+    font-size: 0.68rem;
+    padding: 3px 8px;
+    border: 1px solid #d7a600;
+    border-radius: 10px;
+    color: #d7a600;
+    background: rgba(215, 166, 0, 0.08);
+}
+
+
+
+.duplicate-group {
+    background: var(--panel-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    padding: 8px 12px;
+    margin-bottom: 10px;
+}
+
+
+
+.duplicate-group-header {
+    font-weight: bold;
+    color: #aaa;
+    margin-bottom: 6px;
+    font-size: 0.9rem;
+}
+
+
+
+.dup-expand-row td {
+    padding: 0 !important;
+    border-top: none !important;
+    background: transparent;
+}
+
+
+
+.duplicate-expand-row td {
+    padding: 0 !important;
+    border-top: none !important;
+    background: transparent;
+}
+
+
+
+.duplicate-expand-content {
+    background: #1a1a20;
+    border-left: 3px solid #d7a600;
+    border-right: 1px solid #2a2a32;
+    border-bottom: 1px solid #2a2a32;
+    border-radius: 0 0 6px 6px;
+    padding: 14px 18px 16px;
+    margin: 0 0 6px;
+}
+
+
+
+.duplicate-meta-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #2a2a32;
+    color: #b0b0c0;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+}
+
+
+
+.duplicate-meta-header .btn-small {
+    margin-left: auto;
+    height: 26px;
+    padding: 0 10px;
+    font-size: 0.7rem;
+}
+
+
+
+.duplicate-candidates-table {
+    table-layout: auto;
+}
+
+
+
+.duplicate-candidates-table td {
+    vertical-align: middle;
+}
+
+
+
+.duplicate-thumb {
+    width: 44px;
+    cursor: pointer;
+}
+
+
+
+.dup-expand-content {
+    background: #1a1a20;
+    border-left: 3px solid #0e639c;
+    border-right: 1px solid #2a2a32;
+    border-bottom: 1px solid #2a2a32;
+    border-radius: 0 0 6px 6px;
+    padding: 14px 18px 16px 18px;
+}
+
+
+
+.dup-meta-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #2a2a32;
+}
+
+
+
+.dup-meta-header strong {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #b0b0c0;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+}
+
+
+
+.dup-expand-content table {
+    margin-top: 6px;
+}
+
+
+
+.duplicates-empty {
+    color: #888;
+    font-style: italic;
+}
+
+
+
+/* ==========================================
+   Duplicate candidate "match stats" expand panel
+   ========================================== */
+.cand-stats-toggle svg {
+    transition: transform 0.15s ease;
+}
+
+
+
+.cand-stats-toggle.expanded svg {
+    transform: rotate(180deg);
+}
+
+
+
+.cand-stats-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+
+
+.cand-stats-block-title {
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: #b0b0c0;
+    margin-bottom: 8px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid #2a2a32;
+}
+
+
+
+.cand-stats-row-line {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 3px 0;
+    font-size: 0.8rem;
+}
+
+
+
+.cand-stats-label {
+    flex: 0 0 130px;
+    color: #888896;
+}
+
+
+
+.cand-stats-value {
+    flex: 1;
+    color: #e0e0e6;
+    word-break: break-word;
+}
+
+
+
+.cand-stats-value em {
+    color: #666;
+    font-style: italic;
+}
+
+
+
+.cand-stats-mono {
+    font-family: monospace;
+    font-size: 0.72rem;
+    color: #9aa0c0;
+    word-break: break-all;
+}
+
+
+
+/* Token comparison: this-file vs matched-file side by side so differences
+   between the two filenames are easy to line up and scan. */
+.cand-stats-compare {
+    padding-top: 14px;
+    border-top: 1px solid #2a2a32;
+}
+
+
+
+.cand-stats-compare-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+}
+
+
+
+.cand-stats-compare-table th {
+    text-align: left;
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    color: #888896;
+    padding: 6px 12px 6px 0;
+    border-bottom: 1px solid #2a2a32;
+}
+
+
+
+.cand-stats-compare-table th:first-child {
+    width: 130px;
+}
+
+
+
+.cand-stats-compare-table th:not(:first-child),
+.cand-stats-compare-table td:not(:first-child) {
+    width: calc((100% - 130px) / 2);
+    border-left: 1px solid #24242c;
+}
+
+
+
+.cand-stats-compare-table td {
+    padding: 8px 12px;
+    vertical-align: top;
+    font-size: 0.8rem;
+}
+
+
+
+.cand-stats-compare-table tr:not(:last-child) td {
+    border-bottom: 1px solid #24242c;
+}
+
+
+
+.cand-compare-label {
+    color: #888896;
+    font-weight: 500;
+}
+
+
+
+.cand-stats-legend {
+    margin-top: 8px;
+    font-size: 0.7rem;
+    color: #777788;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+
+
+.cand-stats-footer {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid #2a2a32;
+}
+
+
+
+.cand-stats-footer-label {
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: #b0b0c0;
+    white-space: nowrap;
+}
+
+
+
+.cand-stat-chip {
+    display: inline-block;
+    background: #23232c;
+    border: 1px solid #34344a;
+    color: #c9c9e0;
+    border-radius: 4px;
+    padding: 1px 7px;
+    margin: 1px 3px 1px 0;
+    font-size: 0.72rem;
+    line-height: 1.6;
+    white-space: nowrap;
+}
+
+
+
+.cand-stat-chip-diff {
+    background: #3a2a12;
+    border-color: #6b4a1a;
+    color: #e0b060;
+}

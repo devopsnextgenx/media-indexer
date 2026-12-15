@@ -1,6 +1,10 @@
-document.addEventListener("DOMContentLoaded", () => {
+import { activate as activateLibraryTab } from "../tabs/library.js";
+import { activate as activateExplorerTab } from "../tabs/explorer.js";
+import { activate as activateDuplicatesTab } from "../tabs/duplicates.js";
+import { activate as activateDownloadsTab } from "../tabs/downloads.js";
+
+export function initializeMediaIndexer() {
     const searchInput = document.getElementById("search-input");
-    const searchBtn = document.getElementById("search-btn");
     const resultsBody = document.getElementById("results-body");
 
     const searchHistoryBtn = document.getElementById("search-history-btn");
@@ -52,7 +56,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const librarySortSelect = document.getElementById("library-sort");
     const librarySortDirBtn = document.getElementById("library-sort-dir");
     const cardSizeGroup = document.getElementById("card-size-group");
-    const btnLibraryRefresh = document.getElementById("btn-library-refresh");
     const librarySearchInput = document.getElementById("library-search-input");
     const librarySearchClear = document.getElementById("library-search-clear");
     const librarySearchCount = document.getElementById("library-search-count");
@@ -358,29 +361,13 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    searchBtn.addEventListener("click", performSearch);
-    searchInput.addEventListener("keypress", (e) => {
-        if (e.key === "Enter") performSearch();
-    });
-
-    // Reset search results when input is cleared
-    searchInput.addEventListener("input", () => {
+    function clearSearchResults() {
         if (!searchInput.value.trim()) {
             allResults = [];
             currentResults = [];
             resultsBody.innerHTML = `<tr><td colspan="7" class="empty-state">Enter a search query to explore media items.</td></tr>`;
             resultsCount.textContent = "";
         }
-    });
-
-    // Focus input when clicking inside wrapper (excluding the history button)
-    const searchInputWrapper = document.querySelector(".search-input-wrapper");
-    if (searchInputWrapper && searchInput) {
-        searchInputWrapper.addEventListener("click", (e) => {
-            if (!searchHistoryBtn.contains(e.target)) {
-                searchInput.focus();
-            }
-        });
     }
 
     async function performSearch() {
@@ -555,12 +542,12 @@ document.addEventListener("DOMContentLoaded", () => {
         filterTokensList.innerHTML = activeFilterTokens.map((token, index) => `
             <div class="filter-token">
                 <span>${escapeHtml(token)}</span>
-                <span class="token-remove" onclick="removeFilterToken(${index})">&times;</span>
+                <button class="token-remove" type="button" data-action="remove-filter-token" data-index="${index}" aria-label="Remove filter">&times;</button>
             </div>
         `).join("");
     }
 
-    window.removeFilterToken = (index) => {
+    const removeFilterToken = (index) => {
         activeFilterTokens.splice(index, 1);
         renderFilterTokens();
         applyFilterAndSort();
@@ -773,7 +760,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const isFolder = entry.type === "folder";
         const thumbSrc = libraryThumbnailUrl(entry);
         const thumbHtml = thumbSrc
-            ? `<img src="${thumbSrc}" alt="" loading="lazy" onerror="this.remove()"/>`
+            ? `<img src="${thumbSrc}" alt="" loading="lazy" data-image-error="remove"/>`
             : "";
 
         const metaBits = isFolder
@@ -1118,37 +1105,8 @@ document.addEventListener("DOMContentLoaded", () => {
     librarySortDirBtn.dataset.dir = librarySortDir;
     librarySortDirBtn.innerHTML = librarySortDir === "asc" ? "&#8593; Asc" : "&#8595; Desc";
 
-    librarySortSelect.addEventListener("change", () => {
-        librarySort = librarySortSelect.value;
-        saveLibraryState();
-        loadLibrary({ reset: true });
-    });
-
-    librarySortDirBtn.addEventListener("click", () => {
-        librarySortDir = librarySortDir === "asc" ? "desc" : "asc";
-        librarySortDirBtn.dataset.dir = librarySortDir;
-        librarySortDirBtn.innerHTML = librarySortDir === "asc" ? "&#8593; Asc" : "&#8595; Desc";
-        saveLibraryState();
-        loadLibrary({ reset: true });
-    });
-
     cardSizeGroup.querySelectorAll(".card-size-btn").forEach((b) => b.classList.toggle("active", b.dataset.size === cardSize));
     libraryGrid.style.setProperty("--card-size", `${CARD_SIZE_PX[cardSize]}px`);
-
-    cardSizeGroup.addEventListener("click", (e) => {
-        const btn = e.target.closest(".card-size-btn");
-        if (!btn) return;
-        cardSize = btn.dataset.size;
-        cardSizeGroup.querySelectorAll(".card-size-btn").forEach((b) => b.classList.toggle("active", b === btn));
-        libraryGrid.style.setProperty("--card-size", `${CARD_SIZE_PX[cardSize]}px`);
-        localStorage.setItem("library_card_size", cardSize);
-    });
-
-    btnLibraryRefresh.addEventListener("click", async () => {
-        libraryPageCache.clear();
-        await idbClearLibraryCache();
-        loadLibrary({ reset: true });
-    });
 
     // ---------- Scan console ----------
 
@@ -2467,7 +2425,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
-    window.playMedia = (index) => {
+    const playMedia = (index) => {
         const item = currentResults[index];
         if (item) openPlayer(item);
     };
@@ -2483,7 +2441,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const vectorId = item.id || item.vector_id || "N/A";
             const mysqlId = item.mysql_id || item.db_id || item.file_id || "N/A";
 
-            const viewDuplicateBtn = item.duplicate_group_id ? `<button class="icon-button icon-button-warning" id="duplicate-toggle-${idx}" onclick="toggleDuplicateMetadata(${idx})" title="View duplicate candidates" aria-label="View duplicate candidates">
+            const viewDuplicateBtn = item.duplicate_group_id ? `<button class="icon-button icon-button-warning" id="duplicate-toggle-${idx}" data-action="toggle-duplicate-metadata" data-index="${idx}" title="View duplicate candidates" aria-label="View duplicate candidates">
                             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="4"></circle><circle cx="16" cy="16" r="4"></circle><path d="m11 11 2 2"></path></svg>
                         </button>`: "";
 
@@ -2495,8 +2453,8 @@ document.addEventListener("DOMContentLoaded", () => {
                     src="${thumbnailUrl(item)}" 
                     alt="thumb" 
                     loading="lazy" 
-                    onerror="this.src='${THUMB_PLACEHOLDER}'" 
-                    onclick="playMedia(${idx})"
+                    data-image-error="placeholder"
+                    data-action="play-media" data-index="${idx}"
                     style="cursor: pointer; display: inline-block; position: relative;"
                     />
                 </td>
@@ -2504,7 +2462,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     <div 
                         class="file-title" 
                         title="${escapeHtml(item.normalized_title)}" 
-                        onclick="playMedia(${idx})"
+                        data-action="play-media" data-index="${idx}"
                         style="cursor: pointer; position: relative;"
                         >
                         ${escapeHtml(item.normalized_title)}
@@ -2516,7 +2474,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         <span><strong>Vector ID:</strong> <code>${escapeHtml(vectorId)}</code></span> | 
                         <span><strong>MySQL ID:</strong> <code>${escapeHtml(mysqlId)}</code></span>
                         <div class="inline-action-group">
-                        <button class="icon-button icon-button-warning" onclick="cleanRecord(${idx})" title="Clean index records" aria-label="Clean index records">
+                        <button class="icon-button icon-button-warning" data-action="clean-record" data-index="${idx}" title="Clean index records" aria-label="Clean index records">
                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <polyline points="3 6 5 6 21 6"></polyline>
                                 <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
@@ -2525,7 +2483,7 @@ document.addEventListener("DOMContentLoaded", () => {
                             </svg>
                         </button>
                         ${viewDuplicateBtn}
-                        <button class="icon-button" id="llm-toggle-${idx}" onclick="toggleLlmMetadata(${idx})" title="View or edit AI metadata" aria-label="View or edit AI metadata">
+                        <button class="icon-button" id="llm-toggle-${idx}" data-action="toggle-llm-metadata" data-index="${idx}" title="View or edit AI metadata" aria-label="View or edit AI metadata">
                             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <path d="M12 2a4 4 0 0 0-4 4v1.17A4 4 0 0 0 5 11v2a4 4 0 0 0 2 3.46V18a4 4 0 0 0 8 0v-1.54A4 4 0 0 0 19 13v-2a4 4 0 0 0-3-3.83V6a4 4 0 0 0-4-4z"></path>
                                 <line x1="9" y1="11" x2="9.01" y2="11"></line>
@@ -2542,17 +2500,17 @@ document.addEventListener("DOMContentLoaded", () => {
                 <td class="col-score"><span style="color:var(--success-green);">${escapeHtml(item.score)}</span></td>
                 <td class="col-actions">
                 <div class="row-actions">
-                    <button class="icon-button" onclick="playMedia(${idx})" title="Play" aria-label="Play">
+                    <button class="icon-button" data-action="play-media" data-index="${idx}" title="Play" aria-label="Play">
                         <svg fill="currentColor" viewBox="0 0 16 16">
                         <path d="m11.596 8.697-6.363 3.692c-.54.313-1.233-.066-1.233-.697V4.308c0-.63.693-1.01 1.233-.696l6.363 3.692a.802.802 0 0 1 0 1.393z"/>
                         </svg>
                     </button>
-                    <button class="icon-button" onclick="renameMedia(${idx})" title="Rename" aria-label="Rename">
+                    <button class="icon-button" data-action="rename-media" data-index="${idx}" title="Rename" aria-label="Rename">
                         <svg fill="currentColor" viewBox="0 0 16 16">
                         <path d="M12.146.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1 0 .708l-10 10a.5.5 0 0 1-.168.11l-5 2a.5.5 0 0 1-.65-.65l2-5a.5.5 0 0 1 .11-.168zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207zm1.586 3L10.5 3.204 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293zm-9.761 5.175-.106.106-1.528 3.821 3.821-1.528.106-.106A.5.5 0 0 1 5 12.5V12h-.5a.5.5 0 0 1-.5-.5V11h-.5a.5.5 0 0 1-.468-.325z"/>
                         </svg>
                     </button>
-                    <button class="icon-button icon-button-danger" onclick="deleteMedia(${idx})" title="Delete from disk" aria-label="Delete from disk">
+                    <button class="icon-button icon-button-danger" data-action="delete-media" data-index="${idx}" title="Delete from disk" aria-label="Delete from disk">
                         <svg fill="currentColor" viewBox="0 0 16 16">
                         <path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0z"/>
                         <path d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4zM2.5 3h11V2h-11z"/>
@@ -2596,11 +2554,11 @@ document.addEventListener("DOMContentLoaded", () => {
             <div class="llm-meta-header">
                 <strong>AI-Extracted Metadata</strong><span> [${source}]</span>
                 <div class="llm-meta-actions">
-                    <button class="btn-icon-llm-action btn-llm-reparse" onclick="reparseLlmMetadata(${idx})" title="Re-parse with AI">
+                    <button class="btn-icon-llm-action btn-llm-reparse" data-action="reparse-llm-metadata" data-index="${idx}" title="Re-parse with AI">
                         <svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
                         Re-parse
                     </button>
-                    <button class="btn-icon-llm-action btn-llm-save" onclick="saveLlmMetadata(${idx})" title="Save">
+                    <button class="btn-icon-llm-action btn-llm-save" data-action="save-llm-metadata" data-index="${idx}" title="Save">
                         <svg viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
                         Save
                     </button>
@@ -2646,7 +2604,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    window.toggleLlmMetadata = async (idx) => {
+    const toggleLlmMetadata = async (idx) => {
         const row = document.getElementById(`llm-row-${idx}`);
         if (!row) return;
 
@@ -2662,7 +2620,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
-    window.saveLlmMetadata = async (idx) => {
+    const saveLlmMetadata = async (idx) => {
         const item = currentResults[idx];
         if (!item) return;
 
@@ -2696,7 +2654,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
-    window.reparseLlmMetadata = async (idx) => {
+    const reparseLlmMetadata = async (idx) => {
         const item = currentResults[idx];
         if (!item) return;
 
@@ -3050,12 +3008,12 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    window.renameMedia = (index) => {
+    const renameMedia = (index) => {
         const item = currentResults[index];
         if (item) openRenameModal(item, "search");
     };
 
-    window.deleteMedia = async (index) => {
+    const deleteMedia = async (index) => {
         const item = currentResults[index];
         if (!item) return;
 
@@ -3120,7 +3078,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    window.cleanRecord = async (index) => {
+    const cleanRecord = async (index) => {
         const item = currentResults[index];
         if (!item) return;
 
@@ -3165,6 +3123,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const allTabPanels = [tabPanelSearch, tabPanelLibrary, tabPanelDownloads, tabPanelDuplicates];
 
     let downloadsPollInterval = null;
+    let downloadsTabActive = false;
 
     function startDownloadsPolling() {
         if (downloadsPollInterval) return; // already running
@@ -3189,6 +3148,87 @@ document.addEventListener("DOMContentLoaded", () => {
         downloads: [tabBtnDownloads, tabPanelDownloads],
         duplicates: [tabBtnDuplicates, tabPanelDuplicates],
     };
+    const tabActivators = {
+        library: () => activateLibraryTab({
+            loadLibrary: () => loadLibrary({ reset: true }),
+            changeSort: (sort) => {
+                librarySort = sort;
+                saveLibraryState();
+                loadLibrary({ reset: true });
+            },
+            toggleSortDirection: () => {
+                librarySortDir = librarySortDir === "asc" ? "desc" : "asc";
+                saveLibraryState();
+                loadLibrary({ reset: true });
+                return librarySortDir;
+            },
+            selectCardSize: (size) => {
+                cardSize = size;
+                localStorage.setItem("library_card_size", cardSize);
+            },
+            cardSizePixels: () => CARD_SIZE_PX[cardSize],
+            refresh: async () => {
+                libraryPageCache.clear();
+                await idbClearLibraryCache();
+                loadLibrary({ reset: true });
+            },
+        }),
+        search: () => activateExplorerTab({ performSearch, clearSearchResults }),
+        downloads: () => activateDownloadsTab({
+            fetchDownloads,
+            toggleDownloadEvents,
+            retryDownload,
+            markDownloadComplete,
+            deleteDownload,
+            setStatusFilter: (status) => {
+                downloadStatusFilter = status;
+                downloadOffset = 0;
+                fetchDownloads();
+            },
+            setSortField: (field) => {
+                downloadSortField = field;
+                downloadOffset = 0;
+                fetchDownloads();
+            },
+            toggleSortDirection: () => {
+                downloadSortDir = downloadSortDir === "asc" ? "desc" : "asc";
+                downloadOffset = 0;
+                fetchDownloads();
+                return downloadSortDir;
+            },
+            previousPage: () => {
+                if (downloadOffset <= 0) return;
+                downloadOffset = Math.max(0, downloadOffset - DOWNLOAD_PAGE_SIZE);
+                fetchDownloads();
+            },
+            nextPage: () => {
+                if (downloadOffset + DOWNLOAD_PAGE_SIZE >= downloadTotal) return;
+                downloadOffset += DOWNLOAD_PAGE_SIZE;
+                fetchDownloads();
+            },
+        }),
+        duplicates: () => activateDuplicatesTab({
+            loadDuplicateGroups,
+            hasDuplicateGroups: () => duplicateGroups.length > 0,
+            setReviewedFilter: (reviewed) => {
+                duplicateFilters.reviewed = reviewed;
+                loadDuplicateGroups(true);
+            },
+            setCandidateFilter: (status) => {
+                duplicateFilters.status = status;
+                loadDuplicateGroups(true);
+            },
+            setSortField: (sortBy) => {
+                duplicateSort.sort_by = sortBy;
+                loadDuplicateGroups(true);
+            },
+            toggleSortDirection: () => {
+                duplicateSort.sort_dir = duplicateSort.sort_dir === "asc" ? "desc" : "asc";
+                loadDuplicateGroups(true);
+                return duplicateSort.sort_dir;
+            },
+        }),
+    };
 
     // Keeps the sticky library toolbar pinned exactly below the sticky nav-tabs
     // bar, whatever height that bar happens to render at (fonts/zoom/etc).
@@ -3206,8 +3246,8 @@ document.addEventListener("DOMContentLoaded", () => {
         allTabPanels.forEach((p) => p?.classList.toggle("active", p === panel));
         updateStickyOffsets();
 
+        const tabId = Object.keys(TAB_IDS).find((key) => TAB_IDS[key][0] === btn);
         if (persist) {
-            const tabId = Object.keys(TAB_IDS).find((key) => TAB_IDS[key][0] === btn);
             if (tabId) localStorage.setItem(ACTIVE_TAB_KEY, tabId);
         }
 
@@ -3221,61 +3261,13 @@ document.addEventListener("DOMContentLoaded", () => {
             stopDownloadsPolling();
             closeDownloadEventStreams();
         }
+        if (tabId) tabActivators[tabId]?.();
     }
 
     tabBtnSearch?.addEventListener("click", () => activateTab(tabBtnSearch, tabPanelSearch));
-
-    let libraryLoadedOnce = false;
-    function ensureLibraryLoaded() {
-        if (!libraryLoadedOnce) {
-            libraryLoadedOnce = true;
-            loadLibrary({ reset: true });
-        }
-    }
-
-    tabBtnLibrary?.addEventListener("click", () => {
-        activateTab(tabBtnLibrary, tabPanelLibrary);
-        ensureLibraryLoaded();
-    });
-
-    tabBtnDownloads?.addEventListener("click", () => {
-        activateTab(tabBtnDownloads, tabPanelDownloads);
-        fetchDownloads();
-    });
-
-    tabBtnDuplicates?.addEventListener("click", () => {
-        activateTab(tabBtnDuplicates, tabPanelDuplicates);
-        if (!duplicateGroups.length) {
-            loadDuplicateGroups(true);
-            // start observing sentinel after first load
-            setTimeout(() => {
-                const sentinel = document.getElementById("duplicates-sentinel");
-                if (sentinel) duplicateObserver.observe(sentinel);
-            }, 300);
-        }
-    });
-
-    // Duplicate filters
-    document.getElementById("dup-reviewed-filter")?.addEventListener("change", (e) => {
-        duplicateFilters.reviewed = e.target.value;
-        loadDuplicateGroups(true);
-    });
-    document.getElementById("dup-candidate-filter")?.addEventListener("change", (e) => {
-        duplicateFilters.status = e.target.value;
-        loadDuplicateGroups(true);
-    });
-    document.getElementById("duplicates-sort")?.addEventListener("change", (e) => {
-        duplicateSort.sort_by = e.target.value;
-        loadDuplicateGroups(true);
-    });
-    document.getElementById("duplicates-sort-dir")?.addEventListener("click", (e) => {
-        duplicateSort.sort_dir = duplicateSort.sort_dir === "asc" ? "desc" : "asc";
-        e.target.innerHTML = duplicateSort.sort_dir === "asc" ? "↑ Asc" : "↓ Desc";
-        loadDuplicateGroups(true);
-    });
-    document.getElementById("btn-duplicates-refresh")?.addEventListener("click", () => {
-        loadDuplicateGroups(true);
-    });
+    tabBtnLibrary?.addEventListener("click", () => activateTab(tabBtnLibrary, tabPanelLibrary));
+    tabBtnDownloads?.addEventListener("click", () => activateTab(tabBtnDownloads, tabPanelDownloads));
+    tabBtnDuplicates?.addEventListener("click", () => activateTab(tabBtnDuplicates, tabPanelDuplicates));
 
     // Restore whichever tab was active before the last refresh. Library is the
     // default active tab in the markup, so if nothing was saved (or the saved
@@ -3284,14 +3276,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const savedTab = savedTabId && TAB_IDS[savedTabId];
     if (savedTab && savedTab[0] && savedTab[1]) {
         activateTab(savedTab[0], savedTab[1], false);
-    }
-
-    if (tabPanelLibrary?.classList.contains("active")) {
-        ensureLibraryLoaded();
-    } else if (tabPanelDownloads?.classList.contains("active")) {
-        fetchDownloads();
-    } else if (tabPanelDuplicates?.classList.contains("active")) {
-        loadDuplicateGroups();
+    } else {
+        activateTab(tabBtnLibrary, tabPanelLibrary, false);
     }
 
     async function loadDuplicateGroups(reset = true) {
@@ -3395,7 +3381,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 html += `<tr data-file-path="${escapeHtml(filePath)}" data-file-id="${escapeHtml(cand.file_id)}">`;
                 html += `<td>${escapeHtml(rank)}</td>`;
-                html += `<td class="col-thumb"><img class="thumb-img duplicate-thumb" src="${candidateThumbnailUrl(cand)}" alt="thumb" loading="lazy" onerror="this.src='${THUMB_PLACEHOLDER}'" data-duplicate-action="play" data-file-path="${escapeHtml(filePath)}" data-idx="${gIdx}" data-resolution="${escapeHtml(resolution === "—" ? "" : resolution)}" data-size="${escapeHtml(sizeMb === "—" ? "" : sizeMb)}" /></td>`;
+                html += `<td class="col-thumb"><img class="thumb-img duplicate-thumb" src="${candidateThumbnailUrl(cand)}" alt="thumb" loading="lazy" data-image-error="placeholder" data-duplicate-action="play" data-file-path="${escapeHtml(filePath)}" data-idx="${gIdx}" data-resolution="${escapeHtml(resolution === "—" ? "" : resolution)}" data-size="${escapeHtml(sizeMb === "—" ? "" : sizeMb)}" /></td>`;
                 html += `<td title="${escapeHtml(filePath)}">${escapeHtml(getRelativePath(filePath, cand.mount))}</td>`;
                 html += `<td>${escapeHtml(sizeMb)}<br/>${escapeHtml(dateTimeFormat(mtime))}</td>`;
                 html += `<td>${escapeHtml(resolution)}</td>`;
@@ -3650,26 +3636,26 @@ document.addEventListener("DOMContentLoaded", () => {
                 <td class="col-actions">
                     <div class="row-actions" style="display: flex; align-items: center; gap: 6px;">
                         <!-- Retry -->
-                        <button class="btn-icon-retry" onclick="retryDownload('${escapeHtml(item.id)}')" title="Retry download">
+                        <button class="btn-icon-retry" data-action="retry-download" data-entry="${escapeHtml(item.id)}" title="Retry download">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <polyline points="23 4 23 10 17 10"></polyline>
                                 <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
                             </svg>
                         </button>
-                        <button class="icon-button" data-download-events-toggle="${escapeHtml(item.id)}" title="Show download events" aria-label="Show download events">
+                        <button class="icon-button" data-action="toggle-download-events" data-entry="${escapeHtml(item.id)}" title="Show download events" aria-label="Show download events">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
                         </button>
 
                         <!-- Mark Complete (only when not completed) -->
                         ${item.status !== 'COMPLETED' && item.status !== 'completed' ? `
-                        <button class="icon-button icon-button-success" onclick="markDownloadComplete('${escapeHtml(item.id)}')" title="Mark as complete" aria-label="Mark as complete">
+                        <button class="icon-button icon-button-success" data-action="mark-download-complete" data-entry="${escapeHtml(item.id)}" title="Mark as complete" aria-label="Mark as complete">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <polyline points="20 6 9 17 4 12"></polyline>
                             </svg>
                         </button>` : ''}
 
                         <!-- Delete -->
-                        <button class="icon-button icon-button-danger" onclick="deleteDownload('${escapeHtml(item.id)}')" title="Delete download" aria-label="Delete download">
+                        <button class="icon-button icon-button-danger" data-action="delete-download" data-entry="${escapeHtml(item.id)}" title="Delete download" aria-label="Delete download">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <polyline points="3 6 5 6 21 6"></polyline>
                                 <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
@@ -3747,30 +3733,15 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    window.toggleDownloadEvents = (entry) => {
+    function toggleDownloadEvents(entry) {
         const row = document.getElementById(`download-events-${entry}`);
-        if (row) row.classList.toggle("hidden");
-    };
-
-    document.getElementById("downloads-body")?.addEventListener("click", (event) => {
-        const toggle = event.target.closest("[data-download-events-toggle]");
-        if (!toggle) return;
-        const entry = toggle.dataset.downloadEventsToggle;
-        const row = [...document.querySelectorAll(".download-row")]
-            .find(item => item.dataset.downloadEntry === entry);
-        const consoleRow = row?.nextElementSibling;
-        if (consoleRow?.classList.contains("download-events-row")) {
-            consoleRow.classList.toggle("hidden");
+        if (row) {
+            row.classList.toggle("hidden");
             syncDownloadEventStreams();
         }
-    });
+    };
 
-    // Attach event listener for the refresh button
-    document.getElementById("btn-refresh-downloads")?.addEventListener("click", () => {
-        fetchDownloads();
-    });
-
-    window.retryDownload = async (entryString) => {
+    async function retryDownload(entryString) {
         try {
             const res = await fetch("/api/ytdlp/retry", {
                 method: "POST",
@@ -3786,40 +3757,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
-    // Download Table Controls — filtering/sorting happens server-side now,
-    // so every control change resets to the first page and refetches.
-    document.getElementById("downloads-status-filter")?.addEventListener("change", (e) => {
-        downloadStatusFilter = e.target.value;
-        downloadOffset = 0;
-        fetchDownloads();
-    });
-
-    document.getElementById("downloads-sort")?.addEventListener("change", (e) => {
-        downloadSortField = e.target.value;
-        downloadOffset = 0;
-        fetchDownloads();
-    });
-
-    document.getElementById("downloads-sort-dir")?.addEventListener("click", (e) => {
-        downloadSortDir = downloadSortDir === "asc" ? "desc" : "asc";
-        e.target.innerHTML = downloadSortDir === "asc" ? "&#8593; Asc" : "&#8595; Desc";
-        downloadOffset = 0;
-        fetchDownloads();
-    });
-
-    document.getElementById("downloads-prev-page")?.addEventListener("click", () => {
-        if (downloadOffset <= 0) return;
-        downloadOffset = Math.max(0, downloadOffset - DOWNLOAD_PAGE_SIZE);
-        fetchDownloads();
-    });
-
-    document.getElementById("downloads-next-page")?.addEventListener("click", () => {
-        if (downloadOffset + DOWNLOAD_PAGE_SIZE >= downloadTotal) return;
-        downloadOffset += DOWNLOAD_PAGE_SIZE;
-        fetchDownloads();
-    });
-
-    window.markDownloadComplete = async (id) => {
+    async function markDownloadComplete(id) {
         try {
             const res = await fetch(`/api/actions/downloads/${id}`, {
                 method: "PATCH",
@@ -3834,7 +3772,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
-    window.deleteDownload = async (id) => {
+    async function deleteDownload(id) {
         const ok = await askConfirm({
             title: "Delete download record",
             message: "Are you sure you want to delete this download entry from history?",
@@ -4107,7 +4045,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 const statsRowId = `cand-stats-${idx}-${cIdx}`;
                 return `<tr>
                     <td style="padding: 5px !important;">${escapeHtml(rank)}</td>
-                    <td class="col-thumb"><img class="thumb-img duplicate-thumb" src="${candidateThumbnailUrl(candidate)}" alt="thumb" loading="lazy" onerror="this.src='${THUMB_PLACEHOLDER}'" data-duplicate-action="play" data-file-path="${escapeHtml(filePath)}" data-idx="${idx}" data-resolution="${escapeHtml(resolution === "—" ? "" : resolution)}" data-size="${escapeHtml(candidateSizeMb(candidate) === "—" ? "" : candidateSizeMb(candidate))}" /></td>
+                    <td class="col-thumb"><img class="thumb-img duplicate-thumb" src="${candidateThumbnailUrl(candidate)}" alt="thumb" loading="lazy" data-image-error="placeholder" data-duplicate-action="play" data-file-path="${escapeHtml(filePath)}" data-idx="${idx}" data-resolution="${escapeHtml(resolution === "—" ? "" : resolution)}" data-size="${escapeHtml(candidateSizeMb(candidate) === "—" ? "" : candidateSizeMb(candidate))}" /></td>
                     <td title="${escapeHtml(filePath)}">${escapeHtml(getRelativePath(filePath, candidate.mount))}</td>
                     <td>${escapeHtml(candidateSizeMb(candidate))}</td>
                     <td>${escapeHtml(resolution)}</td>
@@ -4145,7 +4083,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    window.toggleDuplicateMetadata = async (idx) => {
+    const toggleDuplicateMetadata = async (idx) => {
         const row = document.getElementById(`duplicate-row-${idx}`);
         const item = currentResults[idx];
         if (!row || !item) return;
@@ -4311,6 +4249,36 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
+    const delegatedClickActions = {
+        "remove-filter-token": (target) => removeFilterToken(Number(target.dataset.index)),
+        "play-media": (target) => playMedia(Number(target.dataset.index)),
+        "toggle-duplicate-metadata": (target) => toggleDuplicateMetadata(Number(target.dataset.index)),
+        "toggle-llm-metadata": (target) => toggleLlmMetadata(Number(target.dataset.index)),
+        "save-llm-metadata": (target) => saveLlmMetadata(Number(target.dataset.index)),
+        "reparse-llm-metadata": (target) => reparseLlmMetadata(Number(target.dataset.index)),
+        "rename-media": (target) => renameMedia(Number(target.dataset.index)),
+        "delete-media": (target) => deleteMedia(Number(target.dataset.index)),
+        "clean-record": (target) => cleanRecord(Number(target.dataset.index)),
+    };
+
+    document.addEventListener("click", (event) => {
+        const target = event.target.closest?.("[data-action]");
+        const handler = target && delegatedClickActions[target.dataset.action];
+        if (handler) void handler(target);
+    });
+
+    document.addEventListener("error", (event) => {
+        const image = event.target;
+        if (!(image instanceof HTMLImageElement)) return;
+
+        if (image.dataset.imageError === "remove") {
+            image.remove();
+        } else if (image.dataset.imageError === "placeholder") {
+            delete image.dataset.imageError;
+            image.src = THUMB_PLACEHOLDER;
+        }
+    }, true);
+
     // ---- Deep-link autoplay (opened via Ctrl+Click from the extension popup) ----
     (function handleAutoplayFromUrl() {
         const params = new URLSearchParams(window.location.search);
@@ -4334,4 +4302,4 @@ document.addEventListener("DOMContentLoaded", () => {
         const cleanUrl = window.location.pathname + window.location.hash;
         window.history.replaceState({}, document.title, cleanUrl);
     })();
-});
+}
