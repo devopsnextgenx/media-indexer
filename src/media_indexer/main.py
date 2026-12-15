@@ -18,7 +18,7 @@ from media_indexer.database import db_instance, mysql_db_instance, redis_db_inst
 from media_indexer.search import search_engine
 from media_indexer.actions import MediaActions
 from media_indexer.utils import extract_media_metadata
-from media_indexer.llms import OllamaEmbeddingClient, OllamaLLMClient
+from media_indexer.llms import OllamaEmbeddingClient, OllamaLLMClient, llm_provider_pool, embedding_pool
 from media_indexer import ytdlp
 
 from media_indexer.jellyfin import JellyfinClient
@@ -27,7 +27,6 @@ from media_indexer.scanner import DirectoryTreeScanner
 from media_indexer.duplicates import DuplicateDetector
 from media_indexer.jobs import job_manager, resource_gate
 from media_indexer.llm_parser import parse_and_cache_title
-from media_indexer.llms import llm_pool, embedding_pool
 import logging
 
 logger = logging.getLogger(__name__)
@@ -78,11 +77,6 @@ qdrant_client = QdrantClient(
 embedding_model = OllamaEmbeddingClient(
     base_url=settings.embedding.host,
     model_name=settings.embedding.model_name
-)
-
-llm_client = OllamaLLMClient(
-    base_url=settings.llm.host,
-    model_name=settings.llm.model_name
 )
 
 MOUNT_REGISTRY = {
@@ -1041,6 +1035,15 @@ def _enrich_candidates(candidates: list) -> list:
     return candidates
 
 
+def _enrich_duplicate_groups(groups: list) -> None:
+    candidates = [
+        candidate
+        for group in groups
+        for candidate in group.get("candidates") or []
+    ]
+    _enrich_candidates(candidates)
+
+
 @app.get("/api/admin/duplicates/groups", tags=["Admin"])
 def list_duplicate_groups(
     mount: str = Query(None),
@@ -1056,8 +1059,7 @@ def list_duplicate_groups(
         mount=mount, folder=folder, status=status, reviewed=reviewed,
         sort_by=sort_by, sort_dir=sort_dir, limit=limit, offset=offset
     )
-    for group in result.get("items") or []:
-        _enrich_candidates(group.get("candidates") or [])
+    _enrich_duplicate_groups(result.get("items") or [])
     return result
 
 
@@ -1127,8 +1129,7 @@ def get_duplicates_for_folder(
         mount=mount, folder=folder_path, status=status, reviewed=reviewed,
         sort_by=sort_by, sort_dir=sort_dir, limit=limit, offset=offset
     )
-    for group in result.get("items") or []:
-        _enrich_candidates(group.get("candidates") or [])
+    _enrich_duplicate_groups(result.get("items") or [])
     return result
 
 @app.get("/api/admin/duplicates/file", tags=["Admin"])
@@ -1407,33 +1408,120 @@ def admin_status():
     jobs = job_manager.list_jobs()
     for job in jobs:
         job["eta_seconds"] = job_manager.get_eta(job["job_id"]) if job["job_type"] == "llm_parse" else None
+
+    providers_status = []
+    raw_status = llm_provider_pool.status()
+    grouped = {}
+    for s in raw_status:
+        pname = s.get("provider", "unknown")
+        grouped.setdefault(pname, []).append(s)
+    persisted_stats = mysql_db_instance.get_all_provider_stats() if mysql_db_instance.enabled else []
+    persisted_by_provider = {
+        row.get("provider_name"): row
+        for row in persisted_stats
+        if row.get("provider_name")
+    }
+    for pname, entries in grouped.items():
+        healthy_count = sum(1 for e in entries if e.get("healthy"))
+        total_count = len(entries)
+        model = entries[0].get("model", "unknown") if entries else "unknown"
+        # Get live stats for this provider
+        live_stats = llm_provider_pool.get_all_provider_stats()
+        provider_live = next((s for s in live_stats if s.get("provider") == pname), {})
+        persisted = persisted_by_provider.get(pname, {})
+        providers_status.append({
+            "provider": pname,
+            "model": model,
+            "enabled": entries[0].get("enabled", True),
+            "total_endpoints": total_count,
+            "healthy_endpoints": healthy_count,
+            "all_healthy": healthy_count == total_count,
+            "endpoints": entries,
+            "stats": provider_live,
+            "persistent_stats": {
+                "successful_requests": persisted.get("total_successful", 0),
+                "failed_requests": persisted.get("total_failed", 0),
+                "avg_time_per_request": float(persisted.get("avg_time_per_request", 0) or 0),
+            },
+        })
+
+    # Include live provider stats alongside health
+    all_live_stats = llm_provider_pool.get_all_provider_stats()
+
     return {
         "qdrant": _check_qdrant(),
         "mysql": _check_mysql(),
         "redis": _check_redis(),
-        "ollama": {
-            "llm": llm_pool.status() if llm_pool else
-                   [{"endpoint": settings.llm.host, "healthy": llm_client.is_any_endpoint_available()}],
-            "embedding": embedding_pool.status() if embedding_pool else
-                         [{"endpoint": settings.embedding.host, "healthy": None}],
-        },
+        "providers": providers_status,
+        "provider_health": all_live_stats,
+        "provider_persistent_stats": persisted_stats,
+        "embedding_pool": embedding_pool.status() if embedding_pool else [],
         "resource_gate": {"free": resource_ok, "reason": resource_reason,
-                           "enabled": settings.jobs.resource_gate.enabled},
+                            "enabled": settings.jobs.resource_gate.enabled},
         "download_processor": get_download_processor(),
         "jobs": jobs,
-        "mounts": list(MOUNT_REGISTRY.keys()),
+        "mounts": list(settings.mounts.registry.keys()),
         "llm_parse_backlog": {
             name: mysql_db_instance.count_files_needing_llm_parse(name) for name in MOUNT_REGISTRY
         } if mysql_db_instance.enabled else {},
     }
 
 
-@app.post("/api/admin/ollama/refresh", tags=["Admin"])
-def refresh_ollama_status():
+@app.post("/api/admin/providers/refresh", tags=["Admin"])
+def refresh_providers():
     return {
-        "llm": llm_pool.refresh_all() if llm_pool else [],
+        "providers": llm_provider_pool.refresh_all(),
         "embedding": embedding_pool.refresh_all() if embedding_pool else [],
     }
+
+
+@app.get("/api/admin/providers/health", tags=["Admin"])
+def provider_health():
+    statuses = llm_provider_pool.status()
+    from collections import defaultdict
+    grouped = defaultdict(list)
+    for s in statuses:
+        grouped[s.get("provider", "unknown")].append(s)
+    result = {}
+    for pname, entries in grouped.items():
+        healthy_count = sum(1 for e in entries if e.get("healthy"))
+        model = entries[0].get("model", "unknown") if entries else ""
+        result[pname] = {
+            "provider": pname,
+            "model": model,
+            "enabled": entries[0].get("enabled", True),
+            "healthy_endpoints": healthy_count,
+            "total_endpoints": len(entries),
+            "endpoints": entries,
+        }
+    return result
+
+
+@app.get("/api/admin/providers/stats", tags=["Admin"])
+def provider_stats():
+    """Returns live per-provider statistics: request counts, avg time, current file."""
+    live_stats = llm_provider_pool.get_all_provider_stats()
+    persisted = mysql_db_instance.get_all_provider_stats() if mysql_db_instance.enabled else []
+    
+    # Merge live stats with any persisted DB stats as a baseline
+    db_map = {}
+    for row in persisted:
+        pname = row.get("provider_name", "")
+        db_map[pname] = {
+            "db_total_successful": row.get("total_successful", 0),
+            "db_total_failed": row.get("total_failed", 0),
+            "db_avg_time": float(row.get("avg_time_per_request", 0)) if row.get("avg_time_per_request") else 0.0,
+            "db_last_updated": str(row.get("last_updated", "")),
+        }
+    
+    result = []
+    for stat in live_stats:
+        entry = dict(stat)
+        pname = entry.get("provider", "")
+        if pname in db_map:
+            entry["persistent"] = db_map[pname]
+        result.append(entry)
+    return {"live": result, "persistent": persisted}
 
 
 @app.get("/admin", include_in_schema=False)

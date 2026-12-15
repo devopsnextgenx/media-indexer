@@ -37,11 +37,10 @@ class MySQLConfig(BaseModel):
     database: str = "medialib"
     root_pwd: str = "p@ssw0rd"
 
-class EmbeddingConfig(BaseModel):
+class EmbeddingProviderConfig(BaseModel):
+    """A single embedding provider (typically ollama)."""
     provider: str = "ollama"
     host: str = "http://host.docker.internal:11434"
-    # Optional list of additional Ollama servers. When non-empty, `host` is
-    # treated as just the first/default entry and all are pooled together.
     endpoints: list[str] = Field(default_factory=list)
     model_name: str = "nomic-embed-text"
     dimension: int = 768
@@ -50,24 +49,44 @@ class EmbeddingConfig(BaseModel):
         eps = [self.host] + [e for e in self.endpoints if e != self.host]
         return [e.rstrip("/") for e in eps if e]
 
-class LLMConfig(BaseModel):
-    provider: str = "ollama"
-    host: str = "http://host.docker.internal:11434"
-    # List of Ollama server base URLs that can serve `generate`/`chat`/`embed`
-    # for LLM parsing. Populate this to load-balance / failover across
-    # multiple machines. `host` above is always included as the first entry.
+
+class LLMProviderConfig(BaseModel):
+    """A single LLM provider (ollama, llama.cpp, openai-compatible, ...)."""
+    enabled: bool = True
+    host: str
+    model_name: str
     endpoints: list[str] = Field(default_factory=list)
-    model_name: str = "gemma4:e2b"
-    # How long (seconds) a server that failed a health check is skipped
-    # before being retried.
+    api_key: str = ""
+    api_key_env: str | None = None
     unhealthy_backoff_seconds: int = 30
-    # How long to sleep between availability checks while every configured
-    # endpoint is down (parsing pauses and resumes automatically).
     retry_wait_seconds: int = 15
 
     def all_endpoints(self) -> list[str]:
         eps = [self.host] + [e for e in self.endpoints if e != self.host]
         return [e.rstrip("/") for e in eps if e]
+
+    def resolved_api_key(self) -> str:
+        if self.api_key_env:
+            return os.getenv(self.api_key_env, "")
+        return self.api_key
+
+
+class LLMConfig(BaseModel):
+    """Multi-provider LLM configuration.
+
+    Keys are provider names (e.g. "ollama", "llama.cpp"). Each entry has its
+    own hosts, model name, and health settings. Parse requests are distributed
+    across healthy endpoints so each file is sent to one provider only.
+    """
+    providers: dict[str, LLMProviderConfig] = Field(default_factory=dict)
+
+    def model_names(self) -> set[str]:
+        """All configured model names across providers."""
+        return {p.model_name for p in self.providers.values() if p.model_name}
+
+    def get_provider(self, name: str) -> LLMProviderConfig | None:
+        return self.providers.get(name)
+
 
 class LoggingConfig(BaseModel):
     level: str = "INFO"
@@ -148,7 +167,7 @@ class AppConfig(BaseModel):
     vectordb: VectorDBConfig = VectorDBConfig()
     mysql: MySQLConfig = MySQLConfig()
     redis: RedisConfig = RedisConfig() # Added Redis config
-    embedding: EmbeddingConfig = EmbeddingConfig()
+    embedding: EmbeddingProviderConfig = EmbeddingProviderConfig()
     llm: LLMConfig = LLMConfig()
     logging: LoggingConfig = LoggingConfig()
     jellyfin: JellyfinConfig = JellyfinConfig()

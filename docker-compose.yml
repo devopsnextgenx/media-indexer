@@ -1,10 +1,13 @@
 services:
   media-indexer:
-    image: amitkshirsagar13/media-indexer:latest
+    image: docker.io/amitkshirsagar13/media-indexer:latest
     container_name: media_indexer
     extra_hosts:
       - "host.docker.internal:host-gateway"
       - "zbox.local:192.168.12.111"
+      - "minis.local:192.168.12.199"
+      - "legion-7a.local:192.168.12.211"
+      - "victus.local:192.168.12.222"
     ports:
       - "2345:2345"
     volumes:
@@ -23,6 +26,28 @@ services:
       - /media/zbox/Crucial-X6/ShareMe/media/serials/TV Shows:/media/storage/shows
       - /media/zbox/storage/ShareMe/media/movies:/media/storage/movies
       - /media/zbox/storage/xos/x-linux/videos/xxx:/media/storage/xCollection
+    networks:
+      - storage-services
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=storage-services"
+      # / -> port 2345
+      - "traefik.http.routers.media-indexer.rule=Host(`media-indexer-minis.local`)"
+      - "traefik.http.routers.media-indexer.entrypoints=web"
+      - "traefik.http.routers.media-indexer.priority=10"
+      - "traefik.http.routers.media-indexer.service=media-indexer"
+      - "traefik.http.routers.media-indexer-secure.rule=Host(`media-indexer-minis.local`)"
+      - "traefik.http.routers.media-indexer-secure.entrypoints=websecure"
+      - "traefik.http.routers.media-indexer-secure.tls=true"
+      - "traefik.http.routers.media-indexer-secure.priority=10"
+      - "traefik.http.routers.media-indexer-secure.service=media-indexer"
+      - "traefik.http.services.media-indexer.loadbalancer.server.port=2345"
     environment:
       - PYTHONUNBUFFERED=1
+      - STRATA_API_KEY=${STRATA_API_KEY:-}
     restart: unless-stopped
+
+networks:
+  storage-services:
+    name: storage-services
+    external: true

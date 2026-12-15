@@ -279,6 +279,23 @@ class DirectoryTreeScanner:
             self._recover_collection()
             self.qdrant.upsert(collection_name=self.collection_name, points=points)
 
+    def _existing_vector_ids(self, point_ids: List[str]) -> set[str]:
+        if not point_ids:
+            return set()
+        if not self.qdrant:
+            raise RuntimeError("Qdrant client is not configured for incremental scan")
+
+        existing_ids = set()
+        for offset in range(0, len(point_ids), 256):
+            records = self.qdrant.retrieve(
+                collection_name=self.collection_name,
+                ids=point_ids[offset : offset + 256],
+                with_payload=False,
+                with_vectors=False,
+            )
+            existing_ids.update(str(record.id) for record in records)
+        return existing_ids
+
     def _fast_dir_walk(self, directory: Path) -> List[Dict[str, Any]]:
         valid_extensions = {
             ".mp4", ".mkv", ".avi", ".webm", ".flv", ".m4v", 
@@ -369,7 +386,9 @@ class DirectoryTreeScanner:
                 cleaned_orphans_count = mysql_db_instance.delete_records_by_paths(orphaned_paths)
                 self._emit(f"Incremental scan purged {cleaned_orphans_count} orphaned file(s) from DBs.")
 
-            # Filter entries: identify new vs modified vs unchanged
+            # Compare file metadata first, then confirm unchanged files still
+            # have their deterministic point in Qdrant before skipping them.
+            unchanged_entries = []
             for entry in all_disk_entries:
                 rel_path = entry["path"]
                 mysql_rec = tracked_mysql.get(rel_path)
@@ -389,21 +408,43 @@ class DirectoryTreeScanner:
                         updated_count += 1
                     else:
                         entry["operation"] = "SKIP"
-                        entry["status"] = mysql_rec.get("status", "INDEXED")
-                        entry["vector_id"] = mysql_rec.get("vector_id")
-                        entry["jellyfin_id"] = mysql_rec.get("jellyfin_id")
-                        meta_raw = mysql_rec.get("metadata_json")
-                        if meta_raw:
-                            try:
-                                meta = json.loads(meta_raw) if isinstance(meta_raw, str) else meta_raw
-                            except Exception:
-                                meta = {}
-                            if isinstance(meta, dict):
-                                entry["primary_image_tag"] = meta.get("primary_image_tag")
-                                entry["width"] = meta.get("width")
-                                entry["height"] = meta.get("height")
-                                entry["duration"] = meta.get("duration")
-                        skipped_count += 1
+                        point_id = generate_file_id(str(self.mount_path / rel_path))
+                        unchanged_entries.append((entry, mysql_rec, point_id))
+
+            existing_vector_ids = self._existing_vector_ids(
+                [point_id for _, _, point_id in unchanged_entries]
+            )
+            missing_vector_count = 0
+            for entry, mysql_rec, point_id in unchanged_entries:
+                if point_id not in existing_vector_ids:
+                    entry["operation"] = "ADD"
+                    entries_to_process.append(entry)
+                    added_count += 1
+                    missing_vector_count += 1
+                    continue
+
+                entry["operation"] = "SKIP"
+                entry["status"] = mysql_rec.get("status", "INDEXED")
+                entry["vector_id"] = mysql_rec.get("vector_id")
+                entry["jellyfin_id"] = mysql_rec.get("jellyfin_id")
+                meta_raw = mysql_rec.get("metadata_json")
+                if meta_raw:
+                    try:
+                        meta = json.loads(meta_raw) if isinstance(meta_raw, str) else meta_raw
+                    except Exception:
+                        meta = {}
+                    if isinstance(meta, dict):
+                        entry["primary_image_tag"] = meta.get("primary_image_tag")
+                        entry["width"] = meta.get("width")
+                        entry["height"] = meta.get("height")
+                        entry["duration"] = meta.get("duration")
+                skipped_count += 1
+
+            if missing_vector_count:
+                self._emit(
+                    f"Incremental scan found {missing_vector_count} unchanged file(s) "
+                    "missing from Qdrant; reindexing them."
+                )
 
             self._emit(
                 f"Incremental filter complete: {len(entries_to_process)} to process "
@@ -512,11 +553,29 @@ class DirectoryTreeScanner:
         if not texts:
             return []
         if not self.embedding_model:
-            return [[] for _ in texts]
+            raise RuntimeError("Embedding model is not configured")
         vectors = self.embedding_model.encode(
             texts, batch_size=len(texts), show_progress_bar=False
         )
-        return [list(map(float, vector)) for vector in vectors]
+        if len(vectors) != len(texts):
+            raise RuntimeError(
+                f"Embedding provider returned {len(vectors)} vector(s) "
+                f"for {len(texts)} input(s)"
+            )
+
+        expected_dimension = settings.embedding.dimension
+        encoded_vectors = []
+        for index, vector in enumerate(vectors):
+            if not vector:
+                raise RuntimeError(f"Embedding provider returned an empty vector at index {index}")
+            encoded_vector = list(map(float, vector))
+            if len(encoded_vector) != expected_dimension:
+                raise RuntimeError(
+                    f"Embedding provider returned dimension {len(encoded_vector)} "
+                    f"at index {index}; expected {expected_dimension}"
+                )
+            encoded_vectors.append(encoded_vector)
+        return encoded_vectors
 
     async def process_media_queue(self, force_rescan: bool = False, incremental_scan: bool = False):
         manifest = self.load_or_create_manifest(force_rescan=force_rescan, incremental_scan=incremental_scan)
@@ -630,12 +689,11 @@ class DirectoryTreeScanner:
 
                     for (absolute_index, file_entry, data), vector in zip(batch, vectors):
                         point_id = generate_file_id(data["abs_path"])
-                        if vector:
-                            points.append(
-                                PointStruct(
-                                    id=point_id, vector=vector, payload=data["payload"]
-                                )
+                        points.append(
+                            PointStruct(
+                                id=point_id, vector=vector, payload=data["payload"]
                             )
+                        )
                         indexed.append((absolute_index, file_entry, data, point_id))
 
                 if self.qdrant and points:

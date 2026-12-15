@@ -35,15 +35,18 @@ CREATE TABLE `duplicate_groups` (
   `group_id` varchar(80) NOT NULL,
   `title_key` varchar(512) DEFAULT NULL,
   `scope_key` varchar(512) DEFAULT NULL,
-  `member_count` int DEFAULT NULL,
+  `member_count` int DEFAULT '0',
   `mount` varchar(255) DEFAULT NULL,
   `folder_path` varchar(1024) DEFAULT NULL,
-  `created_at` datetime DEFAULT NULL,
-  `updated_at` datetime DEFAULT NULL,
+  `reviewed_status` enum('UNRESOLVED','RESOLVED') DEFAULT 'UNRESOLVED',
+  `resolved_at` datetime DEFAULT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`group_id`),
   KEY `idx_mount` (`mount`),
   KEY `idx_scope` (`scope_key`(255)),
-  KEY `idx_folder` (`folder_path`(255))
+  KEY `idx_folder` (`folder_path`(255)),
+  KEY `idx_reviewed_status` (`reviewed_status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 
 CREATE TABLE `duplicate_group_candidates` (
@@ -64,15 +67,18 @@ CREATE TABLE `duplicate_group_candidates` (
   `artist_score` decimal(5,1) DEFAULT NULL,
   `overall_score` decimal(5,1) DEFAULT NULL,
   `confidence` enum('HIGH','MEDIUM','LOW') DEFAULT 'LOW',
-  `status` enum('PENDING','DUPLICATE','REJECTED') DEFAULT 'PENDING',
+  `status` enum('PENDING','DUPLICATE','REJECTED','NOT_DUPLICATE') DEFAULT 'PENDING',
+  `marked_not_duplicate_at` datetime DEFAULT NULL,
   `stats_json` json DEFAULT NULL,
-  `created_at` datetime DEFAULT NULL,
-  `updated_at` datetime DEFAULT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_group_file` (`group_id`,`file_id`),
+  KEY `idx_group_id` (`group_id`),
   KEY `idx_mount` (`mount`),
   KEY `idx_file_name` (`file_name`(255)),
   KEY `idx_full_path` (`full_path`(255)),
+  KEY `idx_status` (`status`),
   CONSTRAINT `fk_dgc_group` FOREIGN KEY (`group_id`) REFERENCES `duplicate_groups` (`group_id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 

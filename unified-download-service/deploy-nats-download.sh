@@ -43,6 +43,7 @@ Actions:
   stop                 Stop service (unit kept)
   uninstall            Stop, disable and remove unit + bin copy
   status               Show service status
+  logs                 Show service logs
   help                 Show this help
 
 Env:
@@ -138,6 +139,10 @@ restart_only() {
   echo "==> restarted: $APP.service"
 }
 
+logs_only() {
+  journalctl --user -u "$APP.service" -f
+}
+
 stop_only() {
   systemctl --user stop "$APP.service" || true
   echo "==> stopped: $APP.service"
@@ -162,8 +167,8 @@ case "$action" in
   restart)          restart_only ;;
   stop)             stop_only ;;
   uninstall)        uninstall_all ;;
+  logs)             logs_only ;;
   status)           status_only ;;
   -h|--help|help)   help ;;
   *) help; exit 1 ;;
 esac
-

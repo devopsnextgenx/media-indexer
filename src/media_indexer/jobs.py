@@ -7,6 +7,10 @@ backfill and duplicate detection. Both job types:
     `background_jobs` MySQL row),
   - are triggered independently per mount (or "all"), decoupled from the
     indexing/scan pipeline.
+
+LLM parsing uses concurrent workers to process different files at the same
+time. Each file is dispatched to one healthy endpoint, with requests
+distributed round-robin across all configured providers and endpoints.
 """
 import logging
 import os
@@ -14,7 +18,8 @@ import queue as _queue
 import threading
 import time
 from typing import Optional
-from collections import deque
+
+from redis import client
 
 from media_indexer.config import settings
 from media_indexer.database import mysql_db_instance
@@ -23,15 +28,12 @@ from media_indexer.llms import OllamaLLMClient
 
 logger = logging.getLogger(__name__)
 
-ACTIVE = "ACTIVE_STATUSES"  # not persisted; just documents intent below
-_RUNNING_STATES = {"PENDING", "RUNNING"}
+_ACTIVE_STATUSES = {"PENDING", "RUNNING"}  # not persisted; just documents intent
 _TERMINAL_STATES = {"COMPLETED", "FAILED", "CANCELLED"}
 
 
 class ResourceGate:
-    """Dependency-free 'only run when we have free resources' check. Uses
-    1-minute load average (POSIX) and, if `psutil` happens to be installed,
-    instantaneous CPU percent as a second signal."""
+    """Dependency-free 'only run when we have free resources' check."""
 
     def __init__(self, cfg=None):
         self.cfg = cfg or settings.jobs.resource_gate
@@ -57,8 +59,8 @@ class ResourceGate:
         return True, "ok"
 
     def wait_until_free(self, should_stop=None) -> bool:
-        """Blocks (sleeping check_interval_seconds) until resources are
-        free. Returns False if `should_stop()` fired first."""
+        """Blocks (sleeping check_interval_seconds) until resources are free.
+        Returns False if `should_stop()` fired first."""
         while True:
             free, reason = self.is_free()
             if free:
@@ -76,9 +78,8 @@ class BackgroundJobManager:
     def __init__(self):
         self._threads: dict[str, threading.Thread] = {}
         self._lock = threading.Lock()
-        self._times: dict[str, deque] = {}  
+        self._times: dict[str, _queue.deque] = {}
         self._times_lock = threading.Lock()
-
 
     # -- helpers -------------------------------------------------------
     @staticmethod
@@ -92,7 +93,7 @@ class BackgroundJobManager:
     def _record_time(self, job_id: str, elapsed: float) -> None:
         with self._times_lock:
             if job_id not in self._times:
-                self._times[job_id] = deque(maxlen=5)
+                self._times[job_id] = _queue.deque(maxlen=5)
             self._times[job_id].append(elapsed)
 
     def _is_alive(self, job_id: str) -> bool:
@@ -117,12 +118,6 @@ class BackgroundJobManager:
             total = mysql_db_instance.count_files_needing_llm_parse(mount)
             mysql_db_instance.create_job(job_id, "llm_parse", mount, total_items=total)
         elif job.get("status") in _TERMINAL_STATES:
-            # A previous run of this job finished, failed, or was cancelled.
-            # Reset its checkpoint/counters so this incremental rerun scans
-            # from the start again: the "needs parsing" query already
-            # excludes anything that was written to the DB on a prior
-            # success, so this naturally picks up only missing/failed files
-            # without reprocessing everything that already succeeded.
             total = mysql_db_instance.count_files_needing_llm_parse(mount)
             mysql_db_instance.update_job(
                 job_id, status="PENDING", checkpoint=None,
@@ -140,24 +135,35 @@ class BackgroundJobManager:
         should_stop = self._should_stop_factory(job_id)
         batch_size = settings.jobs.llm_parsing.batch_size
 
-        # media_indexer.llms already pools/load-balances across every
-        # configured Ollama endpoint (client.pool) and tracks its own
-        # endpoint health/backoff internally (llm.unhealthy_backoff_seconds).
-        # We don't need to reimplement that here — we just need enough
-        # concurrent requests in flight to keep every healthy endpoint busy,
-        # so we run one worker thread per configured endpoint, all sharing
-        # a single pooled client.
-        client = OllamaLLMClient(model_name=settings.jobs.llm_parsing.model_name)
-        num_workers = max(1, len(settings.llm.all_endpoints()))
+        # A shared client distributes each file to one healthy endpoint.
+        client = OllamaLLMClient(
+            model_name=settings.jobs.llm_parsing.model_name,
+        )
 
         def on_waiting():
-            mysql_db_instance.update_job(job_id, status="RUNNING", last_error="waiting for a healthy Ollama endpoint...")
+            mysql_db_instance.update_job(
+                job_id, status="RUNNING",
+                last_error="waiting for a healthy LLM endpoint across all providers...",
+            )
 
         job = mysql_db_instance.get_job(job_id) or {}
         after = job.get("checkpoint")
         processed = job.get("processed_items", 0) or 0
         failed = job.get("failed_items", 0) or 0
         counter_lock = threading.Lock()
+        active_requests_lock = threading.Lock()
+        active_requests: dict[object, tuple[str, str]] = {}
+
+        def update_active_request(request_id: object, current: tuple[str, str] | None):
+            with active_requests_lock:
+                if current is None:
+                    active_requests.pop(request_id, None)
+                else:
+                    active_requests[request_id] = current
+                latest = next(reversed(active_requests.values()), (None, None))
+            mysql_db_instance.update_job(
+                job_id, current_file=latest[0], provider_used=latest[1],
+            )
 
         try:
             while True:
@@ -178,18 +184,10 @@ class BackgroundJobManager:
                 if not rows:
                     break
 
-                # Fan this page out across `num_workers` threads pulling
-                # from a shared queue, so the pool can keep every healthy
-                # endpoint working concurrently instead of one file at a time.
-                # Each queued item tracks how many endpoint-level failures
-                # it's already survived, so a file isn't retried forever
-                # against a genuinely broken setup.
-                max_endpoint_retries = max(2, num_workers)
-                work_q: "_queue.Queue" = _queue.Queue()
-                for row in rows:
-                    work_q.put((row, 0))
+                # Each worker gets a unique file from the queue. The client
+                # assigns each request to one endpoint, so endpoints process
+                # different files concurrently without duplicate fan-out.
                 paused = threading.Event()
-                no_endpoint = threading.Event()
 
                 def worker():
                     nonlocal processed, failed
@@ -198,54 +196,42 @@ class BackgroundJobManager:
                             paused.set()
                             return
                         try:
-                            row, attempt = work_q.get_nowait()
+                            row = work_q.get_nowait()
                         except _queue.Empty:
                             return
                         start = time.time()
+                        current_file = row["file_name"]
+                        request_id = object()
+                        available_endpoint_count = len(client.get_healthy_endpoints())
+                        update_active_request(
+                            request_id,
+                            (
+                                current_file,
+                                f"round-robin ({available_endpoint_count} healthy endpoints)",
+                            ),
+                        )
                         try:
-                            parse_and_cache_title(
+                            parse_result = parse_and_cache_title(
                                 row["file_name"], row.get("file_path", ""),
                                 client=client, on_waiting_for_ollama=on_waiting, should_stop=should_stop,
                             )
-                            # A file is only ever counted/marked done here
-                            # on success; parse_and_cache_title itself only
-                            # writes to the DB when parsing succeeded.
+                            update_active_request(
+                                request_id,
+                                (current_file, parse_result.get("provider_used", "cache")),
+                            )
                             with counter_lock:
                                 processed += 1
                             self._record_time(job_id, time.time() - start)
                         except ParserPaused:
-                            # No Ollama endpoint reachable at all. Put the
-                            # file back untouched (never attempted) and
-                            # stop this whole page — it'll resume later.
-                            work_q.put((row, attempt))
+                            work_q.put(row)
                             paused.set()
-                            no_endpoint.set()
                             return
                         except LLMEndpointUnavailable as e:
-                            # The endpoint that handled this call failed
-                            # (connection/HTTP error) -- not this file's
-                            # fault. llms.py's pool already marked that
-                            # endpoint unhealthy, so retrying will tend to
-                            # land on a different, healthy one.
-                            if attempt + 1 < max_endpoint_retries:
-                                logger.warning(
-                                    f"{e}; retrying {row['file_name']} "
-                                    f"({attempt + 1}/{max_endpoint_retries})"
-                                )
-                                work_q.put((row, attempt + 1))
-                            else:
-                                with counter_lock:
-                                    failed += 1
-                                logger.error(
-                                    f"LLM parse job {job_id}: giving up on {row['file_name']} "
-                                    f"after {max_endpoint_retries} endpoint failures: {e}"
-                                )
+                            # Endpoint failed — pool marked it unhealthy; retry
+                            # will land on a different/healthy endpoint.
+                            logger.warning(f"LLM endpoint unavailable for {row['file_name']}: {e}")
+                            work_q.put(row)
                         except LLMParseFailed as e:
-                            # A healthy endpoint answered but this title
-                            # didn't parse. Count it as failed and move on:
-                            # nothing is written for it, so a later
-                            # incremental rerun (fresh checkpoint) retries
-                            # it automatically.
                             with counter_lock:
                                 failed += 1
                             logger.error(f"LLM parse job {job_id}: {e}")
@@ -253,6 +239,16 @@ class BackgroundJobManager:
                             with counter_lock:
                                 failed += 1
                             logger.error(f"LLM parse job {job_id} failed on {row['file_name']}: {e}")
+                        finally:
+                            update_active_request(request_id, None)
+
+                work_q: "_queue.Queue" = _queue.Queue()
+                for row in rows:
+                    work_q.put(row)
+
+                healthy_count = len(client.get_healthy_endpoints())
+                # Limit workers to available endpoints and files in this batch.
+                num_workers = max(1, min(healthy_count, len(rows)))
 
                 threads = [threading.Thread(target=worker, daemon=True) for _ in range(num_workers)]
                 for t in threads:
@@ -260,30 +256,27 @@ class BackgroundJobManager:
                 for t in threads:
                     t.join()
 
+                # Clear current_file when batch is done
+                mysql_db_instance.update_job(
+                    job_id, current_file=None, provider_used=None,
+                )
+
                 if should_stop():
                     mysql_db_instance.update_job(job_id, status="PAUSED", checkpoint=after,
                                                   processed_items=processed, failed_items=failed)
                     logger.info(f"Job {job_id} paused mid-batch at checkpoint '{after}'")
                     return
 
-                if no_endpoint.is_set():
-                    mysql_db_instance.update_job(
-                        job_id, status="PAUSED", checkpoint=after,
-                        processed_items=processed, failed_items=failed,
-                        last_error="no Ollama endpoint became available",
-                    )
-                    logger.error(f"Job {job_id} paused: no Ollama endpoint reachable")
-                    return
-
                 after = rows[-1]["file_name"]
                 mysql_db_instance.update_job(
                     job_id, status="RUNNING", checkpoint=after,
                     processed_items=processed, failed_items=failed, last_error=None,
+                    current_file=None, provider_used=None,
                 )
 
             mysql_db_instance.update_job(
                 job_id, status="COMPLETED", processed_items=processed, failed_items=failed,
-                requested_status=None,
+                requested_status=None, current_file=None, provider_used=None,
             )
             logger.info(f"LLM parse job {job_id} completed: {processed} processed, {failed} failed")
         except Exception as e:
@@ -312,9 +305,8 @@ class BackgroundJobManager:
 
     # -- duplicate detection job -----------------------------------------
     def start_duplicate_detect_job(self, mount_registry: dict, mount: Optional[str] = None) -> str:
-        """`mount_registry` is {name: MountConfig}. Runs detection for one
-        mount, or every registered mount if `mount` is None — independently
-        of any indexing/scan run."""
+        """Runs detection for one mount, or every registered mount if `mount`
+        is None — independently of any indexing/scan run."""
         job_id = self._dup_job_id(mount)
         if self._is_alive(job_id):
             return job_id
@@ -341,7 +333,6 @@ class BackgroundJobManager:
         processed = job.get("processed_items", 0) or 0
         checkpoint = job.get("checkpoint")
 
-        # Resume past mounts already completed in a prior run of this job.
         start_index = targets.index(checkpoint) + 1 if checkpoint in targets else 0
 
         try:

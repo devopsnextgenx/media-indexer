@@ -56,21 +56,21 @@ vectordb:
   embedded_path: "/app/data/qdrant"
   collection_name: "media_library"
   # Set host/port below if using external Qdrant container instead of embedded
-  host: host.docker.internal
+  host: 192.168.12.111
   port: 6333
 
 mysql:
   enabled: true
-  host: host.docker.internal
+  host: 192.168.12.111
   port: 3306
-  user: minis
-  password: m1nIspsswd
+  user: root
+  password: rootpassword
   database: medialib
   root_pwd: rootpassword
 
 redis:
   enabled: true
-  host: host.docker.internal
+  host: 192.168.12.111
   port: 6379
   db: 0
   password: m1nIspsswd
@@ -78,20 +78,42 @@ redis:
 embedding:
   provider: "ollama"
   host: "http://host.docker.internal:11434"
+  endpoints: []
   model_name: "nomic-embed-text"
   dimension: 768
 
 llm:
-  provider: "ollama"
-  host: "http://host.docker.internal:11434"
-  # Additional Ollama servers to pool/failover across for LLM title parsing.
-  # `host` above is always tried first; these are extra machines.
-  endpoints:
-    - "http://host.docker.internal:11434"
-    - "http://192.168.12.222:11434"
-  model_name: "gemma4:e2b"
-  unhealthy_backoff_seconds: 30
-  retry_wait_seconds: 15
+  # Multi-provider configuration. Disabled providers are excluded from job dispatch.
+  # Each request is sent to one healthy endpoint on an enabled provider.
+  # Concurrent workers distribute different files across available endpoints.
+  # Provider request counters start at zero on backend startup; successes,
+  # failures, and average latency are persisted in batches of 25 requests.
+  providers:
+    ollama:
+      enabled: true
+      host: "http://host.docker.internal:11434"
+      endpoints:
+        - "http://192.168.12.199:11434"
+      model_name: "gemma4:e2b"
+      unhealthy_backoff_seconds: 30
+      retry_wait_seconds: 15
+    llama.cpp:
+      enabled: true
+      host: "http://192.168.12.211:9874"
+      endpoints: []
+      model_name: "qwen3.6-35b-a3b-ud-q3_k_m"
+      unhealthy_backoff_seconds: 30
+      retry_wait_seconds: 15
+    strata:
+      enabled: true
+      # Use the OpenAI-compatible base URL; origins without /v1 are also accepted.
+      host: "http://192.168.12.211:9876/v1"
+      endpoints: []
+      model_name: "Qwen4-35B-A3B-Compact.strata"
+      # The secret is supplied via the STRATA_API_KEY environment variable.
+      api_key_env: "STRATA_API_KEY"
+      unhealthy_backoff_seconds: 30
+      retry_wait_seconds: 15
 
 indexing:
   # Concurrent embedding workers used per scan chunk
@@ -124,7 +146,7 @@ downloads:
 
 jellyfin:
   enabled: true
-  url: "http://zbox.local:8096"
+  url: "http://192.168.12.111:8096"
   api_key: "2f74464824354b2195e85757d4aaa723"
   user_id: "3610636a4f02446bbaa335524466ba9e"
 

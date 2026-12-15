@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -e
 
-IMAGE_NAME="amitkshirsagar13/media-indexer:latest"
+IMAGE_NAME="docker.io/amitkshirsagar13/media-indexer:latest"
 
 echo "=== 1. Enabling Docker BuildKit ==="
 export DOCKER_BUILDKIT=1

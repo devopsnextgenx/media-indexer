@@ -32,6 +32,61 @@ function dotClass(healthy) {
     return "unknown";
 }
 
+function providerTableRow(data) {
+    const healthyCount = data.healthy_endpoints || 0;
+    const totalCount = data.total_endpoints || 0;
+    const allHealthy = data.all_healthy === true;
+    const healthClass = totalCount === 0 || healthyCount === 0
+        ? "bad"
+        : allHealthy ? "ok" : "partial";
+    const healthText = totalCount === 0
+        ? "No endpoints"
+        : `${healthyCount}/${totalCount} healthy`;
+    const stats = data.stats || {};
+    const successful = stats.successful_requests || 0;
+    const failed = stats.failed_requests || 0;
+    const totalRequests = stats.total_requests || 0;
+    const activeRequests = stats.requests_in_progress || 0;
+    const persistedStats = data.persistent_stats || {};
+    const currentFile = activeRequests > 0 ? stats.current_file : "";
+    const liveAvgTime = totalRequests > 0
+        ? `${Number(stats.avg_time_per_request || 0).toFixed(1)}s`
+        : "—";
+    const persistedAvgTime = Number(persistedStats.avg_time_per_request || 0);
+    const persistedSuccess = persistedStats.successful_requests || 0;
+    const persistedFailed = persistedStats.failed_requests || 0;
+    const persistedCount = persistedSuccess + persistedFailed;
+    const avgTimeText = persistedCount
+        ? `${liveAvgTime} live · ${persistedAvgTime.toFixed(1)}s saved`
+        : `${liveAvgTime} live`;
+
+    const epsHtml = (data.endpoints || [])
+        .map(e => {
+            const detail = e.last_error
+                ? `<span class="provider-endpoint-error" title="${escapeHtml(e.last_error)}">unhealthy</span>`
+                : "";
+            return `<div class="provider-endpoint">
+                <span class="status-dot ${dotClass(e.healthy)}" aria-label="${e.healthy ? "Healthy" : "Unhealthy"}"></span>
+                <code title="${escapeHtml(e.endpoint)}">${escapeHtml(e.endpoint)}</code>
+                ${detail}
+            </div>`;
+        })
+        .join("");
+
+    return `<tr>
+        <td class="provider-name-cell">${escapeHtml(data.provider || "unknown")}</td>
+        <td><code>${escapeHtml(data.model || "—")}</code></td>
+        <td><span class="provider-health-pill ${healthClass}">${healthText}</span></td>
+        <td class="provider-endpoints-cell">${epsHtml || "—"}</td>
+        <td>${activeRequests}</td>
+        <td>${totalRequests}<small>${persistedCount} saved</small></td>
+        <td class="provider-success-count">${successful}<small>${persistedSuccess} saved</small></td>
+        <td class="provider-failed-count">${failed}<small>${persistedFailed} saved</small></td>
+        <td>${avgTimeText}</td>
+        <td class="provider-current-file" title="${escapeHtml(currentFile)}">${escapeHtml(currentFile || "—")}</td>
+    </tr>`;
+}
+
 function serviceCard(name, ok, detail) {
     return `<div class="status-card">
         <div class="status-title"><span class="status-dot ${dotClass(ok)}"></span>${name}</div>
@@ -49,17 +104,18 @@ function ollamaCard(entry) {
     </div>`;
 }
 
-async function populateMountSelects(mounts) {
+function populateMountSelects(mounts) {
     for (const id of ["llm-mount-select", "dup-mount-select"]) {
         const sel = document.getElementById(id);
         if (!sel) continue;
         const current = sel.value;
-        sel.querySelectorAll("option:not(:first-child)").forEach(o => o.remove());
-        for (const m of mounts) {
+        const allMountsOption = sel.options[0];
+        const mountOptions = mounts.map(m => {
             const opt = document.createElement("option");
             opt.value = m; opt.textContent = m;
-            sel.appendChild(opt);
-        }
+            return opt;
+        });
+        sel.replaceChildren(allMountsOption, ...mountOptions);
         if (mounts.includes(current)) sel.value = current;
     }
 }
@@ -68,7 +124,7 @@ function renderJobsTable(jobs) {
     const tbody = document.getElementById("jobs-tbody");
     tbody.innerHTML = "";
     if (!jobs || !jobs.length) {
-        tbody.innerHTML = `<tr><td colspan="9" class="empty-state">No background jobs active.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="11" class="empty-state">No background jobs active.</td></tr>`;
         return;
     }
     for (const job of jobs) {
@@ -81,6 +137,14 @@ function renderJobsTable(jobs) {
         const canCancel = job.status === "RUNNING" || job.status === "PENDING" || job.status === "PAUSED";
         const canDelete = job.status === "COMPLETED" || job.status === "FAILED" || job.status === "CANCELLED";
         const eta = job.eta_seconds != null ? formatDuration(job.eta_seconds) : "—";
+        
+        // Current file being processed (for llm_parse jobs)
+        const currentFile = job.current_file ? `<span class="current-file" title="${escapeHtml(job.current_file)}">${escapeHtml(job.current_file)}</span>` : "—";
+        // Provider that handled the last request
+        const providerUsed = job.provider_used && job.provider_used !== "" 
+            ? `<span class="provider-badge">${escapeHtml(job.provider_used.includes("/") ? job.provider_used.split("/")[0] : job.provider_used)}</span>` 
+            : "—";
+        
         tr.innerHTML = `
             <td><code>${escapeHtml(job.job_id)}</code></td>
             <td>${escapeHtml(job.job_type)}</td>
@@ -89,6 +153,8 @@ function renderJobsTable(jobs) {
             <td>${eta}</td>
             <td>${progress}</td>
             <td>${job.failed_items || 0}</td>
+            <td>${currentFile}</td>
+            <td>${providerUsed}</td>
             <td>${formatDate(job.updated_at)}</td>
             <td>
                 <div class="job-actions-cell">
@@ -213,6 +279,35 @@ function renderMountActionsTable(statuses) {
         const llmRunning = llm && ["RUNNING", "PENDING"].includes(llm.status?.toUpperCase());
         const dupRunning = dup && ["RUNNING", "PENDING"].includes(dup.status?.toUpperCase());
 
+        // Format LLM status with additional info
+        function formatLlmStatus(llmData) {
+            if (!llmData) return actionStatusBadge("—");
+            const status = actionStatusBadge(llmData.status);
+            let extraInfo = "";
+            if (llmRunning && llmData.current_file) {
+                const shortFile = llmData.current_file.length > 30 
+                    ? "..." + llmData.current_file.slice(-27) 
+                    : llmData.current_file;
+                const provider = llmData.provider_used
+                    ? ` · requesting ${escapeHtml(llmData.provider_used)}`
+                    : "";
+                extraInfo = `<span class="action-current-file" title="${escapeHtml(llmData.current_file)}">${escapeHtml(shortFile)}${provider}</span>`;
+            }
+            return `<div class="action-status-wrap">${status}${extraInfo}</div>`;
+        }
+
+        // Format duplicate status with progress
+        function formatDupStatus(dupData) {
+            if (!dupData) return actionStatusBadge("—");
+            const status = actionStatusBadge(dupData.status);
+            let extraInfo = "";
+            if (dupData.processed_items != null && dupData.total_items > 0) {
+                const pct = Math.round((dupData.processed_items / dupData.total_items) * 100);
+                extraInfo = `<span class="action-progress">${pct}%</span>`;
+            }
+            return `<div class="action-status-wrap">${status}${extraInfo}</div>`;
+        }
+
         const colorIdx = hashString(mount) % 8;
 
         html += `<tr>
@@ -236,7 +331,7 @@ function renderMountActionsTable(statuses) {
             <td class="col-action">
                 <div class="action-cell action-cell-llm">
                     <div class="action-info">
-                        ${actionStatusBadge(llm?.status)}
+                        ${formatLlmStatus(llm)}
                         <span class="action-date" title="${escapeHtml(formatDate(llm?.updated_at))}">${formatDate(llm?.updated_at)}</span>
                     </div>
                     <button class="btn-icon-action action-llm ${llmRunning ? 'is-running' : ''}" data-mount="${escapeHtml(mount)}" data-action="llm_parse" title="${llmRunning ? 'LLM parse in progress...' : 'Start LLM parse'}" ${llmRunning ? 'disabled' : ''}>
@@ -247,7 +342,7 @@ function renderMountActionsTable(statuses) {
             <td class="col-action">
                 <div class="action-cell action-cell-dup">
                     <div class="action-info">
-                        ${actionStatusBadge(dup?.status)}
+                        ${formatDupStatus(dup)}
                         <span class="action-date" title="${escapeHtml(formatDate(dup?.updated_at))}">${formatDate(dup?.updated_at)}</span>
                     </div>
                     <button class="btn-icon-action action-dup ${dupRunning ? 'is-running' : ''}" data-mount="${escapeHtml(mount)}" data-action="duplicate_detect" title="${dupRunning ? 'Duplicate detection in progress...' : 'Start duplicate detection'}" ${dupRunning ? 'disabled' : ''}>
@@ -342,6 +437,8 @@ async function triggerMountAction(mount, action) {
                     const processed = job.processed_items || 0;
                     const total = job.total_items || 0;
                     const error = job.last_error || "";
+                    const currentFile = job.current_file || "";
+                    const providerUsed = job.provider_used || "";
                     if (status === "COMPLETED") {
                         MOUNT_ACTION_STATUS.textContent = `${action} completed for ${mount} (${processed} processed).`;
                         cleanupMountAction();
@@ -352,7 +449,18 @@ async function triggerMountAction(mount, action) {
                         refreshMountStatuses();
                     } else {
                         const pct = total ? Math.round((processed/total)*100) : 0;
-                        MOUNT_ACTION_STATUS.textContent = `${action} ${mount}: ${processed}/${total} (${pct}%) - ${status}`;
+                        let detail = `${action} ${mount}: ${processed}/${total} (${pct}%) - ${status}`;
+                        // Add current file and provider info for LLM parse jobs
+                        if (action === "llm_parse" && currentFile) {
+                            const fileShort = currentFile.length > 40 ? "..." + currentFile.slice(-37) : currentFile;
+                            let providerInfo = "";
+                            if (providerUsed) {
+                                const provName = providerUsed.includes("/") ? providerUsed.split("/")[0] : providerUsed;
+                                providerInfo = ` [requesting ${provName}]`;
+                            }
+                            detail += `\n  ▶ ${fileShort}${providerInfo}`;
+                        }
+                        MOUNT_ACTION_STATUS.textContent = detail;
                     }
                     if (job.updated_at) {
                         appendMountLog([{ mount, level: "info", ts: job.updated_at, message: `${action} status: ${status}` }]);
@@ -429,16 +537,16 @@ async function refresh() {
             serviceCard("Resource gate", data.resource_gate.free, data.resource_gate.reason),
         ].join("");
 
-        document.getElementById("ollama-llm-grid").innerHTML =
-            (data.ollama.llm || []).map(ollamaCard).join("") || `<span class="admin-hint">No endpoints configured</span>`;
-        document.getElementById("ollama-embed-grid").innerHTML =
-            (data.ollama.embedding || []).map(ollamaCard).join("") || `<span class="admin-hint">Single endpoint (no pool)</span>`;
+        // Render LLM providers
+        document.getElementById("providers-tbody").innerHTML =
+            (data.providers || []).map(providerTableRow).join("") ||
+            `<tr><td colspan="10" class="empty-state">No LLM providers configured in config.yml</td></tr>`;
 
         const processor = data.download_processor || {};
         const processorButton = document.getElementById("btn-toggle-download-processor");
         const activeProcessor = processor.processor || "legacy";
+        const isNats = activeProcessor === "nats";
         if (processorButton) {
-            const isNats = activeProcessor === "nats";
             processorButton.dataset.processor = activeProcessor;
             processorButton.classList.toggle("is-nats", isNats);
             processorButton.setAttribute("aria-pressed", String(isNats));
@@ -456,7 +564,7 @@ async function refresh() {
                 : "Legacy local yt-dlp active";
         }
 
-        await populateMountSelects(data.mounts || []);
+        populateMountSelects(data.mounts || []);
         renderBacklog(data.llm_parse_backlog);
         renderJobsTable(data.jobs || []);
     } catch (e) {
@@ -468,8 +576,8 @@ async function refresh() {
 
 document.getElementById("btn-refresh").addEventListener("click", refresh);
 
-document.getElementById("btn-refresh-ollama").addEventListener("click", async () => {
-    await fetch("/api/admin/ollama/refresh", { method: "POST" });
+document.getElementById("btn-refresh-providers").addEventListener("click", async () => {
+    await fetch("/api/admin/providers/refresh", { method: "POST" });
     refresh();
 });
 

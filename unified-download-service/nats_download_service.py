@@ -21,6 +21,17 @@ Events emitted for yt-dlp based downloads:
   merging
   moving
   completed | failed
+
+Changes in this revision:
+  * yt-dlp output tail is captured; the real ERROR/WARNING lines are logged
+    and included in the RuntimeError (and therefore in the "failed" event).
+  * --retries / --fragment-retries added to yt-dlp.
+  * One automatic retry with a tolerant format selector if the first
+    attempt fails.
+  * node is passed to yt-dlp by absolute path (NODE_BIN) because systemd
+    services do not load nvm; without it YouTube's JS challenges are not
+    solved and downloads fail with HTTP 403.
+  * Format-probe warnings are no longer suppressed.
 """
 from __future__ import annotations
 
@@ -36,6 +47,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
@@ -72,6 +84,22 @@ NATS_CREDS_FILE      = os.environ.get("NATS_CREDS") or None   # path to .creds
 NATS_NKEY_SEED       = os.environ.get("NATS_NKEY_SEED") or None
 NATS_QUEUE_GROUP     = os.environ.get("NATS_QUEUE_GROUP", "nats-download-service")
 PROGRESS_STEP        = 10        # percent increments for progress events
+
+# JS runtime for YouTube's signature / "n" challenges. systemd services do not
+# load nvm, so node must be given by absolute path (override with NODE_BIN env).
+# Tip: sudo ln -sf ~/.nvm/versions/node/<ver>/bin/node /usr/local/bin/node
+NODE_BIN = os.environ.get("NODE_BIN", "/home/admn/.nvm/versions/node/v26.5.0/bin/node")
+# Set YTDLP_REMOTE_COMPONENTS=ejs:github to let yt-dlp fetch the EJS solver
+# scripts at runtime if they are not bundled with your yt-dlp install.
+YTDLP_REMOTE_COMPONENTS = os.environ.get("YTDLP_REMOTE_COMPONENTS") or None
+
+JS_RUNTIME_ARGS = ["--js-runtimes", f"node:{NODE_BIN}"]
+if YTDLP_REMOTE_COMPONENTS:
+    JS_RUNTIME_ARGS += ["--remote-components", YTDLP_REMOTE_COMPONENTS]
+
+# Extra yt-dlp args used on the fallback attempt (mweb removed: it returns
+# URL-less formats when YouTube enables the SABR-only experiment)
+FALLBACK_EXTRACTOR_ARGS = ["--extractor-args", "youtube:player_client=default"]
 
 DOWNLOAD_TOPICS = {
     "songs":   "nats.download.request.songs",
@@ -134,8 +162,20 @@ def movies_dest(lang: str, movie_name: str) -> Path:
     return MOVIES_ROOT / folder / (movie_name or "Untitled")
 
 
-def serials_dest(lang: str, name: str) -> Path:
-    return SERIALS_ROOT / resolve_dlang(lang) / (name or "Untitled")
+def serials_dest(lang: str, name: str, season: Optional[int | str] = None) -> Path:
+    """
+    Layout:
+      SERIALS_ROOT / <Lang> / <Show Name>              (no season)
+      SERIALS_ROOT / <Lang> / <Show Name> / Season XX  (with season)
+    """
+    base = SERIALS_ROOT / resolve_dlang(lang) / (name or "Untitled")
+    if season is not None and str(season).strip() != "":
+        try:
+            s = int(str(season).lstrip("0") or "0")
+        except ValueError:
+            s = 0
+        return base / f"Season {s:02d}"
+    return base
 
 
 # ───────────────────────── format list parsing ─────────────────────────
@@ -253,6 +293,7 @@ def generate_thumbnail_b64(video_file: str) -> str:
 # Progress line emitted by our --progress-template:
 #   dlprog|<format_id>|<vcodec>|<acodec>|<percent>%
 DLPROG_RE = re.compile(r"dlprog\|([^|]*)\|([^|]*)\|([^|]*)\|\s*([\d.]+)\s*%")
+ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
 def stream_kind(vcodec: str, acodec: str, index: int) -> str:
@@ -270,12 +311,16 @@ def stream_kind(vcodec: str, acodec: str, index: int) -> str:
 class YtDlp:
     @staticmethod
     async def list_formats(url: str, cookie_file: Optional[str]) -> str:
-        cmd = [YTDLP, "--js-runtimes", "node", "-F", url, "--no-warnings"]
+        cmd = [YTDLP, *JS_RUNTIME_ARGS, "-F", url]
         if cookie_file:
             cmd[1:1] = ["--cookies", cookie_file]
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         out, err = await proc.communicate()
+        # Warnings are no longer suppressed: challenge-solving failures show up here
+        for wline in err.decode(errors="ignore").splitlines():
+            if wline.startswith(("WARNING", "ERROR")):
+                LOG.warning("yt-dlp probe: %s", wline.strip())
         if proc.returncode != 0:
             detail = err.decode(errors="ignore").strip() or out.decode(errors="ignore").strip()
             raise RuntimeError(f"yt-dlp format probe failed rc={proc.returncode}: {detail[-1000:]}")
@@ -306,8 +351,10 @@ class YtDlp:
         if cookie_file:
             cmd += ["--cookies", cookie_file]
         cmd += [
-            "--js-runtimes", "node",
+            *JS_RUNTIME_ARGS,
             "-f", fmt,
+            "--retries", "10",
+            "--fragment-retries", "10",
             "--embed-thumbnail",
             "--merge-output-format", "mp4",
             "-c",
@@ -320,6 +367,7 @@ class YtDlp:
             cmd += extra_args
         cmd.append(url)
 
+        LOG.info("yt-dlp cmd: %s", " ".join(cmd))
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
 
@@ -329,9 +377,15 @@ class YtDlp:
         last_bucket = -1
         last_pct = -1.0
         final_path: Optional[str] = None
+        tail: deque[str] = deque(maxlen=25)   # recent non-progress output, for diagnostics
 
         async for raw in proc.stdout:
-            line = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw.decode(errors="ignore")).strip()
+            line = ANSI_RE.sub("", raw.decode(errors="ignore")).strip()
+
+            if line and not line.startswith("dlprog|"):
+                tail.append(line)
+                if line.startswith(("ERROR", "WARNING")):
+                    LOG.warning("yt-dlp: %s", line)
 
             if "[Merger]" in line or "[ExtractAudio]" in line:
                 await on_merge()
@@ -366,7 +420,12 @@ class YtDlp:
 
         await proc.wait()
         if proc.returncode != 0:
-            raise RuntimeError(f"yt-dlp exited rc={proc.returncode}")
+            # Prefer explicit ERROR lines; fall back to the last few lines of output.
+            errors = [l for l in tail if l.startswith("ERROR")]
+            detail_lines = errors[-3:] if errors else list(tail)[-8:]
+            detail = " | ".join(detail_lines)[-1500:]
+            LOG.error("yt-dlp failed rc=%s tail:\n%s", proc.returncode, "\n".join(tail))
+            raise RuntimeError(f"yt-dlp exited rc={proc.returncode}: {detail}")
         return final_path
 
 
@@ -400,8 +459,11 @@ class Aria2:
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         last_bucket = -1
+        tail: deque[str] = deque(maxlen=15)
         async for raw in proc.stdout:
             line = raw.decode(errors="ignore").rstrip()
+            if line:
+                tail.append(line)
             m = re.search(r"\((\d+)%\)", line)
             if m:
                 pct = int(m.group(1))
@@ -411,7 +473,8 @@ class Aria2:
                     await on_progress(bucket)
         await proc.wait()
         if proc.returncode != 0:
-            raise RuntimeError(f"aria2c exited rc={proc.returncode}")
+            detail = " | ".join(list(tail)[-5:])[-1000:]
+            raise RuntimeError(f"aria2c exited rc={proc.returncode}: {detail}")
         return str(outdir / filename)
 
 
@@ -450,6 +513,18 @@ async def _resolve_video_audio(url: str, ctx: Ctx, target_h: int) -> tuple[Optio
     return pick_video_format(formats, target_h), pick_audio_format(fmt_list)
 
 
+def _clear_dir(path: Path) -> None:
+    """Remove everything inside path (partial downloads from a failed attempt)."""
+    for p in path.iterdir():
+        if p.is_dir():
+            shutil.rmtree(p, ignore_errors=True)
+        else:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+
 async def _download_video_pipeline(
     req: dict, rep: Reporter, ctx: Ctx,
     dest_builder: Callable[[dict, int], Path],
@@ -461,6 +536,9 @@ async def _download_video_pipeline(
     Shared pipeline for songs / movies / serials / aria2c(vid):
       resolve -> download (video stream, audio stream, progress each)
               -> merge -> move -> thumbnail -> done
+
+    If the first yt-dlp attempt fails, it is retried once with a tolerant
+    format selector and alternate YouTube player clients.
 
     name_from_folder: name the final file after its destination folder
     (<folder>/<folder>.<ext>) instead of the yt-dlp title. Used for movies
@@ -510,10 +588,30 @@ async def _download_video_pipeline(
             extra += ["--downloader", "aria2c",
                       "--downloader-args", "aria2c:-x 16 -s 16 -k 1M"]
 
-        final = await YtDlp.download(
-            url, f"{vfmt}+{afmt}", tmp, ctx.cookies.path,
-            on_progress, on_merge, extra_args=extra, on_stream=on_stream,
-        )
+        # (format selector, extra args) per attempt: primary, then tolerant fallback
+        fallback_fmt = f"bv*[height<={target_h}]+ba/b[height<={target_h}]"
+        attempts: list[tuple[str, list[str]]] = [
+            (f"{vfmt}+{afmt}", extra),
+            (fallback_fmt, extra + FALLBACK_EXTRACTOR_ARGS),
+        ]
+
+        final: Optional[str] = None
+        for i, (fmt, ex) in enumerate(attempts):
+            try:
+                final = await YtDlp.download(
+                    url, fmt, tmp, ctx.cookies.path,
+                    on_progress, on_merge, extra_args=ex, on_stream=on_stream,
+                )
+                break
+            except RuntimeError as e:
+                if i == len(attempts) - 1:
+                    raise
+                LOG.warning("attempt %d failed (%s); retrying with fallback format", i + 1, e)
+                await rep.send("started", message="First attempt failed, retrying with fallback format",
+                               phase="download")
+                _clear_dir(tmp)
+                phase["name"] = "download"
+
         if not final or not Path(final).exists():
             await rep.send("failed", error="no output produced")
             return
@@ -557,20 +655,91 @@ async def handle_movies_dl(req, rep, ctx):
 async def handle_serials_dl(req, rep, ctx):
     await _download_video_pipeline(
         req, rep, ctx,
-        dest_builder=lambda r, h: serials_dest(r.get("lang", ""),
-                                               r.get("movie name") or r.get("name") or "Untitled"),
+        dest_builder=lambda r, h: serials_dest(
+            r.get("lang", ""),
+            r.get("movie name") or r.get("series") or r.get("name") or "Untitled",
+            r.get("season"),
+        ),
     )
 
 
+def _aria2c_dest_and_filename(req: dict) -> tuple[Path, str]:
+    """
+    Decide destination folder + final filename for an aria2c request.
+
+    Serials (target=="serials" or series/season present):
+      SERIALS_ROOT / <Lang> / <Show> / Season XX / SxxEyy - Title.ext
+
+    Movies (default):
+      MOVIES_ROOT / <hollywood|bollywood> / <Movie Folder> / <Movie Folder>.ext
+    """
+    lang = req.get("lang", "")
+    ext = (req.get("format") or "mp4").lstrip(".")
+    target = (req.get("target") or "").lower()
+    series = req.get("series") or req.get("movie name") or req.get("name")
+    season = req.get("season")
+    episode = req.get("episode")
+    ep_name = req.get("episode_name") or req.get("episode name") or ""
+
+    is_serial = (
+        target == "serials"
+        or req.get("series") is not None
+        or (season is not None and episode is not None)
+    )
+
+    if is_serial:
+        show = series or "Untitled"
+        dest = serials_dest(lang, show, season)
+        # Prefer explicit filename from client; else build SxxEyy - Title.ext
+        if req.get("filename"):
+            filename = Path(str(req["filename"])).name
+            if not filename.lower().endswith(f".{ext}"):
+                filename = f"{filename}.{ext}"
+        else:
+            try:
+                s = int(str(season).lstrip("0") or "0") if season is not None else 0
+            except ValueError:
+                s = 0
+            try:
+                e = int(str(episode).lstrip("0") or "0") if episode is not None else 0
+            except ValueError:
+                e = 0
+            title = (ep_name or f"Episode {e}").strip()
+            # Strip characters unsafe for filenames
+            title = re.sub(r'[<>:"/\\|?*]', "", title)
+            filename = f"S{s:02d}E{e:02d} - {title}.{ext}"
+        return dest, filename
+
+    # Movie path (original behaviour)
+    name = req.get("movie name") or req.get("name") or "download"
+    dest = movies_dest(lang, name)
+    filename = f"{dest.name}.{ext}"
+    return dest, filename
+
+
 async def handle_aria2c_dl(req, rep, ctx):
-    """Direct URL → aria2c. If only vid is given, fall back to yt-dlp+aria2c external."""
+    """Direct URL → aria2c. If only vid is given, fall back to yt-dlp+aria2c external.
+
+    When the request carries series/season/episode (or target=serials), files are
+    stored under SERIALS_ROOT with Season XX folders. Otherwise movies_dest is used.
+    """
     if req.get("vid") and not req.get("url"):
+        # vid-only: use video pipeline with external aria2c; prefer serials layout
+        # when series metadata is present.
+        def _dest(r, h):
+            if r.get("target") == "serials" or r.get("series") or r.get("season") is not None:
+                return serials_dest(
+                    r.get("lang", ""),
+                    r.get("series") or r.get("movie name") or "Untitled",
+                    r.get("season"),
+                )
+            return movies_dest(r.get("lang", ""), r.get("movie name") or "Untitled")
+
         await _download_video_pipeline(
             req, rep, ctx,
-            dest_builder=lambda r, h: movies_dest(r.get("lang", ""),
-                                                  r.get("movie name") or "Untitled"),
+            dest_builder=_dest,
             use_aria2_external=True,
-            name_from_folder=True,
+            name_from_folder=False,
         )
         return
 
@@ -579,17 +748,14 @@ async def handle_aria2c_dl(req, rep, ctx):
         await rep.send("failed", error="missing url")
         return
 
-    name = req.get("movie name") or req.get("name") or "download"
-    ext  = (req.get("format") or "mp4").lstrip(".")
-    dest = movies_dest(req.get("lang", ""), name)
+    dest, filename = _aria2c_dest_and_filename(req)
     dest.mkdir(parents=True, exist_ok=True)
-    # File name always mirrors the movie folder: "<Movie Folder>/<Movie Folder>.<ext>"
-    filename = f"{dest.name}.{ext}"
 
     tmp = Path(tempfile.mkdtemp(dir=TMP_DIR))
-    await rep.send("started", message="aria2c started")
+    await rep.send("started", message=f"aria2c started → {dest / filename}")
 
-    async def on_progress(pct): await rep.send("progress", progress=pct, phase="download")
+    async def on_progress(pct):
+        await rep.send("progress", progress=pct, phase="download")
 
     try:
         out = await Aria2.download(url, tmp, filename, ctx.cookies.path, on_progress)
@@ -797,4 +963,3 @@ if __name__ == "__main__":
         asyncio.run(main())
     except KeyboardInterrupt:
         sys.exit(0)
-

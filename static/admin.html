@@ -49,19 +49,36 @@
 
         <section class="admin-section">
             <div class="admin-section-header">
-                <h2>Ollama Servers</h2>
+                <h2>LLM Providers</h2>
                 <div class="admin-subhead">
-                    <span class="admin-hint">LLM parsing pauses automatically when every endpoint below is unreachable, and resumes as soon as one recovers.</span>
-                    <button id="btn-refresh-ollama" class="btn btn-secondary btn-sm btn-icon-label">
+                    <span class="admin-hint">Each request goes to one healthy endpoint; concurrent workers distribute different files across available servers.</span>
+                    <button id="btn-refresh-providers" class="btn btn-secondary btn-sm btn-icon-label">
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M2.5 22v-6h6"/><path d="M2 11.5a10 10 0 0 1 18.8-4.3L21.5 8M22 12.5a10 10 0 0 1-18.8 4.2L2.5 16"/></svg>
                         <span>Re-probe now</span>
                     </button>
                 </div>
             </div>
-            <h3>LLM (parsing)</h3>
-            <div id="ollama-llm-grid" class="status-grid"></div>
-            <h3>Embedding</h3>
-            <div id="ollama-embed-grid" class="status-grid"></div>
+            <div class="provider-table-container">
+                <table class="provider-health-table" aria-label="LLM provider health and performance">
+                    <thead>
+                        <tr>
+                            <th>Provider</th>
+                            <th>Model</th>
+                            <th>Health</th>
+                            <th>Endpoints</th>
+                            <th>Active</th>
+                            <th>Requests</th>
+                            <th>Success</th>
+                            <th>Failed</th>
+                            <th>Avg latency</th>
+                            <th>Current file</th>
+                        </tr>
+                    </thead>
+                    <tbody id="providers-tbody">
+                        <tr><td colspan="10" class="empty-state">Loading provider status…</td></tr>
+                    </tbody>
+                </table>
+            </div>
         </section>
 
         <!-- Mount Actions Card -->
@@ -154,7 +171,7 @@
                     <thead>
                         <tr>
                             <th>Job</th><th>Type</th><th>Mount</th><th>Status</th>
-                            <th>ETA</th><th>Progress</th><th>Failed</th><th>Updated</th><th>Actions</th>
+                            <th>ETA</th><th>Progress</th><th>Failed</th><th>Current File</th><th>Provider</th><th>Updated</th><th>Actions</th>
                         </tr>
                     </thead>
                     <tbody id="jobs-tbody"></tbody>

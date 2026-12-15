@@ -184,6 +184,8 @@ class MySQLDatabase:
             self._ensure_duplicate_schema_upgrades()
             self._ensure_download_tracker_table()
             self._ensure_indexing_jobs_table()
+            self._ensure_provider_stats_table()
+            self._ensure_background_jobs_schema_upgrades()
 
     # ----------------------------------------------------------------------
     # Table definitions (one place)
@@ -283,11 +285,23 @@ class MySQLDatabase:
                     total_items INT DEFAULT 0,
                     processed_items INT DEFAULT 0,
                     failed_items INT DEFAULT 0,
+                    current_file VARCHAR(1024) DEFAULT NULL,
+                    provider_used VARCHAR(255) DEFAULT NULL,
                     checkpoint VARCHAR(1024) DEFAULT NULL,
                     last_error TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                     INDEX idx_type_status (job_type, status)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+            """,
+            "llm_provider_stats": """
+                CREATE TABLE IF NOT EXISTS llm_provider_stats (
+                    provider_name VARCHAR(255) PRIMARY KEY,
+                    total_successful INT DEFAULT 0,
+                    total_failed INT DEFAULT 0,
+                    avg_time_per_request DECIMAL(10,3) DEFAULT 0.000,
+                    total_processing_time DOUBLE DEFAULT 0.0,
+                    last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
             """,
         }
@@ -310,25 +324,45 @@ class MySQLDatabase:
             logger.error(f"Failed to create MySQL tables: {e}")
 
     def _ensure_duplicate_schema_upgrades(self):
-        """Idempotent ALTERs for the duplicate-review feature (group-level
-        reviewed_status/resolved_at, candidate-level NOT_DUPLICATE status +
-        marked_not_duplicate_at). Safe to run on every startup: databases
-        created fresh already have these columns from the DDL above, so each
-        statement below simply no-ops (duplicate column/key errors are
-        swallowed) on those installs, and only actually migrates older ones.
+        """Idempotent ALTERs for duplicate group and candidate schema upgrades.
+        Safe to run on every startup: databases created fresh already have
+        these columns from the DDL above, so duplicate column/key errors are
+        ignored, while older installs are migrated.
         """
         conn = self._get_connection()
         if not conn:
             return
-        statements = [
+        scope_key_migration = (
+            "ALTER TABLE duplicate_groups ADD COLUMN scope_key VARCHAR(512)"
+        )
+        candidate_file_name_migration = (
+            "ALTER TABLE duplicate_group_candidates ADD COLUMN file_name VARCHAR(512)"
+        )
+        candidate_resolution_migration = (
+            "ALTER TABLE duplicate_group_candidates ADD COLUMN resolution VARCHAR(16)"
+        )
+        required_migrations = {
             "ALTER TABLE duplicate_groups ADD COLUMN reviewed_status "
-            "ENUM('UNRESOLVED','RESOLVED') DEFAULT 'UNRESOLVED'",
-            "ALTER TABLE duplicate_groups ADD COLUMN resolved_at DATETIME NULL",
-            "ALTER TABLE duplicate_groups ADD INDEX idx_reviewed_status (reviewed_status)",
+            "ENUM('UNRESOLVED','RESOLVED') DEFAULT 'UNRESOLVED'":
+                "duplicate_groups.reviewed_status",
+            "ALTER TABLE duplicate_groups ADD COLUMN resolved_at DATETIME NULL":
+                "duplicate_groups.resolved_at",
+            scope_key_migration: "duplicate_groups.scope_key",
             "ALTER TABLE duplicate_group_candidates MODIFY COLUMN status "
-            "ENUM('PENDING','DUPLICATE','REJECTED','NOT_DUPLICATE') DEFAULT 'PENDING'",
-            "ALTER TABLE duplicate_group_candidates ADD COLUMN marked_not_duplicate_at DATETIME NULL",
+            "ENUM('PENDING','DUPLICATE','REJECTED','NOT_DUPLICATE') DEFAULT 'PENDING'":
+                "duplicate_group_candidates.status",
+            "ALTER TABLE duplicate_group_candidates ADD COLUMN marked_not_duplicate_at DATETIME NULL":
+                "duplicate_group_candidates.marked_not_duplicate_at",
+            candidate_file_name_migration: "duplicate_group_candidates.file_name",
+            candidate_resolution_migration: "duplicate_group_candidates.resolution",
+        }
+        statements = [
+            *required_migrations.keys(),
+            "ALTER TABLE duplicate_groups ADD INDEX idx_scope (scope_key(255))",
+            "ALTER TABLE duplicate_groups ADD INDEX idx_reviewed_status (reviewed_status)",
+            "ALTER TABLE duplicate_group_candidates ADD INDEX idx_group_id (group_id)",
             "ALTER TABLE duplicate_group_candidates ADD INDEX idx_status (status)",
+            "ALTER TABLE duplicate_group_candidates ADD INDEX idx_file_name (file_name(255))",
         ]
         try:
             with conn.cursor() as cursor:
@@ -339,10 +373,16 @@ class MySQLDatabase:
                         msg = str(e).lower()
                         if "duplicate column" in msg or "duplicate key name" in msg:
                             continue
+                        if stmt in required_migrations:
+                            raise RuntimeError(
+                                f"Required {required_migrations[stmt]} migration failed: {e}"
+                            ) from e
                         logger.debug(f"Duplicate-review schema upgrade skipped ({stmt[:70]}...): {e}")
-            conn.close()
         except Exception as e:
             logger.error(f"Failed to run duplicate-review schema upgrades: {e}")
+            raise
+        finally:
+            conn.close()
 
     def _get_connection(self):
         if not self.enabled:
@@ -424,10 +464,123 @@ class MySQLDatabase:
                         INDEX idx_mount_status (mount_name, status)
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
                 """)
+                cursor.execute("SHOW COLUMNS FROM indexing_jobs LIKE 'media_files'")
+                if not cursor.fetchone():
+                    cursor.execute(
+                        "ALTER TABLE indexing_jobs ADD COLUMN media_files INT DEFAULT 0"
+                    )
             conn.close()
             logger.info("MySQL 'indexing_jobs' table initialized.")
         except Exception as e:
             logger.error(f"Failed to create MySQL indexing_jobs table: {e}")
+
+    def _ensure_provider_stats_table(self):
+        """Idempotent: create the llm_provider_stats table if it doesn't exist."""
+        conn = self._get_connection()
+        if not conn:
+            return
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS llm_provider_stats (
+                        provider_name VARCHAR(255) PRIMARY KEY,
+                        total_successful INT DEFAULT 0,
+                        total_failed INT DEFAULT 0,
+                        avg_time_per_request DECIMAL(10,3) DEFAULT 0.000,
+                        total_processing_time DOUBLE DEFAULT 0.0,
+                        last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+                """)
+            conn.close()
+            logger.info("MySQL 'llm_provider_stats' table initialized.")
+        except Exception as e:
+            logger.error(f"Failed to create MySQL llm_provider_stats table: {e}")
+
+    def _ensure_background_jobs_schema_upgrades(self):
+        """Idempotent ALTERs for background_jobs column additions. Safe to run
+        on every startup — databases created fresh already have these columns,
+        so duplicate-column errors are swallowed."""
+        conn = self._get_connection()
+        if not conn:
+            return
+        statements = [
+            "ALTER TABLE background_jobs ADD COLUMN current_file VARCHAR(1024) DEFAULT NULL",
+            "ALTER TABLE background_jobs ADD COLUMN provider_used VARCHAR(255) DEFAULT NULL",
+        ]
+        try:
+            with conn.cursor() as cursor:
+                for stmt in statements:
+                    try:
+                        cursor.execute(stmt)
+                    except Exception as e:
+                        msg = str(e).lower()
+                        if "duplicate column" in msg or "duplicate key name" in msg:
+                            continue
+                        logger.debug(f"Background-jobs schema upgrade skipped ({stmt[:70]}...): {e}")
+            conn.close()
+        except Exception as e:
+            logger.error(f"Failed to run background_jobs schema upgrades: {e}")
+
+    def upsert_provider_stats(
+        self,
+        provider_name: str,
+        total_successful: int,
+        total_failed: int,
+        avg_time_per_request: float,
+        total_processing_time: float,
+    ) -> bool:
+        """Add one persisted request batch to the provider's cumulative stats."""
+        if not self.enabled:
+            return False
+        conn = self._get_connection()
+        if not conn:
+            return False
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    INSERT INTO llm_provider_stats
+                        (provider_name, total_successful, total_failed, avg_time_per_request, total_processing_time)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE
+                        avg_time_per_request = (
+                            total_processing_time + VALUES(total_processing_time)
+                        ) / NULLIF(
+                            total_successful + total_failed
+                            + VALUES(total_successful) + VALUES(total_failed),
+                            0
+                        ),
+                        total_processing_time = total_processing_time + VALUES(total_processing_time),
+                        total_successful = total_successful + VALUES(total_successful),
+                        total_failed = total_failed + VALUES(total_failed),
+                        last_updated = CURRENT_TIMESTAMP
+                """, (provider_name, total_successful, total_failed, avg_time_per_request, total_processing_time))
+            conn.close()
+            return True
+        except Exception as e:
+            logger.error(f"Failed to upsert provider stats for '{provider_name}': {e}")
+            return False
+
+    def get_all_provider_stats(self) -> list[dict]:
+        """Return persisted provider stats from the database."""
+        if not self.enabled:
+            return []
+        conn = self._get_connection()
+        if not conn:
+            return []
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    SELECT provider_name, total_successful, total_failed,
+                           avg_time_per_request, total_processing_time, last_updated
+                    FROM llm_provider_stats
+                    ORDER BY provider_name
+                """)
+                rows = cursor.fetchall()
+            conn.close()
+            return rows
+        except Exception as e:
+            logger.error(f"Failed to fetch provider stats: {e}")
+            return []
 
     # ----------------------------------------------------------------------
     # Duplicate groups – new schema methods
@@ -646,23 +799,42 @@ class MySQLDatabase:
                 f"SELECT g.* FROM duplicate_groups g{base_where}{reviewed_condition} "
                 f"ORDER BY {sort_column} {sort_direction}, g.updated_at DESC LIMIT %s OFFSET %s"
             )
-            count_query = f"SELECT COUNT(*) AS cnt FROM duplicate_groups g{base_where}{reviewed_condition}"
-            unresolved_query = (
-                f"SELECT COUNT(*) AS cnt FROM duplicate_groups g{base_where} "
-                "AND g.reviewed_status = 'UNRESOLVED'"
+            total_expression = (
+                "COUNT(*)"
+                if not reviewed_condition
+                else "COUNT(CASE WHEN g.reviewed_status = %s THEN 1 END)"
+            )
+            count_query = (
+                f"SELECT {total_expression} AS total, "
+                "COUNT(CASE WHEN g.reviewed_status = 'UNRESOLVED' THEN 1 END) "
+                f"AS unresolved_total FROM duplicate_groups g{base_where}"
             )
 
             with conn.cursor() as cursor:
                 cursor.execute(list_query, (*base_params, *reviewed_params, limit, offset))
                 groups = cursor.fetchall()
+                group_ids = [grp["group_id"] for grp in groups]
+                candidates_by_group = {group_id: [] for group_id in group_ids}
+                if group_ids:
+                    placeholders = ",".join(["%s"] * len(group_ids))
+                    cursor.execute(
+                        "SELECT * FROM duplicate_group_candidates "
+                        f"WHERE group_id IN ({placeholders}) "
+                        "ORDER BY group_id ASC, rank_in_group ASC, overall_score DESC",
+                        tuple(group_ids),
+                    )
+                    for candidate in cursor.fetchall():
+                        candidates_by_group[candidate["group_id"]].append(
+                            self._decode_candidate(candidate)
+                        )
                 for grp in groups:
-                    grp["candidates"] = self._fetch_candidates(cursor, grp["group_id"])
+                    grp["candidates"] = candidates_by_group[grp["group_id"]]
 
-                cursor.execute(count_query, (*base_params, *reviewed_params))
-                total = (cursor.fetchone() or {}).get("cnt", 0)
-
-                cursor.execute(unresolved_query, tuple(base_params))
-                unresolved_total = (cursor.fetchone() or {}).get("cnt", 0)
+                count_params = (*reviewed_params, *base_params)
+                cursor.execute(count_query, count_params)
+                counts = cursor.fetchone() or {}
+                total = counts.get("total", 0)
+                unresolved_total = counts.get("unresolved_total", 0)
             conn.close()
             return {"items": groups, "total": total, "unresolved_total": unresolved_total}
         except Exception as e:
@@ -1875,7 +2047,8 @@ class MySQLDatabase:
         """
         Returns a dict mapping mount_name -> {
             'indexing': {'status', 'updated_at', 'error_message'} or None,
-            'llm_parse': {'status', 'updated_at', 'last_error', 'processed_items', 'total_items'} or None,
+            'llm_parse': {'status', 'updated_at', 'last_error', 'processed_items', 
+                          'total_items', 'current_file', 'provider_used'} or None,
             'duplicate_detect': same structure as llm_parse
         }
         """
@@ -1899,7 +2072,8 @@ class MySQLDatabase:
 
                     # LLM parse
                     cursor.execute("""
-                        SELECT status, updated_at, last_error, processed_items, total_items
+                        SELECT status, updated_at, last_error, processed_items, total_items,
+                               current_file, provider_used
                         FROM background_jobs
                         WHERE job_type = 'llm_parse' AND mount_name = %s
                         ORDER BY updated_at DESC LIMIT 1
@@ -1908,7 +2082,8 @@ class MySQLDatabase:
 
                     # Duplicate detect
                     cursor.execute("""
-                        SELECT status, updated_at, last_error, processed_items, total_items
+                        SELECT status, updated_at, last_error, processed_items, total_items,
+                               current_file, provider_used
                         FROM background_jobs
                         WHERE job_type = 'duplicate_detect' AND mount_name = %s
                         ORDER BY updated_at DESC LIMIT 1
