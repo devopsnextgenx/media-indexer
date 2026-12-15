@@ -76,6 +76,10 @@ document.addEventListener("DOMContentLoaded", () => {
     let downloadStatusFilter = "all";
     let downloadSortField = "created_at";
     let downloadSortDir = "desc";
+    // Server-side pagination for the Downloads Manager
+    const DOWNLOAD_PAGE_SIZE = 10;
+    let downloadOffset = 0;
+    let downloadTotal = 0;
 
     // Library tab state
     // Restore last-visited mount/folder/sort so a page refresh doesn't dump the
@@ -3526,31 +3530,55 @@ document.addEventListener("DOMContentLoaded", () => {
     // Download API Handlers
     async function fetchDownloads() {
         try {
-            const res = await fetch("/api/actions/downloads");
+            const params = new URLSearchParams({
+                sort_by: downloadSortField,
+                sort_dir: downloadSortDir,
+                limit: DOWNLOAD_PAGE_SIZE,
+                offset: downloadOffset,
+            });
+            if (downloadStatusFilter && downloadStatusFilter !== "all") {
+                params.append("status", downloadStatusFilter.toUpperCase());
+            }
+
+            const res = await fetch(`/api/actions/downloads?${params.toString()}`);
             if (!res.ok) throw new Error("Failed to load downloads");
-            downloadsList = await res.json();
-            applyDownloadsFilterAndSort();
+            const data = await res.json();
+            downloadsList = data.items || [];
+            downloadTotal = data.total || 0;
+
+            // Entries may have been deleted (or filtered away) since the last
+            // page load: if the requested page no longer exists, rewind to the
+            // last valid page and retry once.
+            if (!downloadsList.length && downloadTotal > 0 && downloadOffset > 0) {
+                const clamped = Math.floor((downloadTotal - 1) / DOWNLOAD_PAGE_SIZE) * DOWNLOAD_PAGE_SIZE;
+                if (clamped !== downloadOffset) {
+                    downloadOffset = clamped;
+                    return fetchDownloads();
+                }
+            }
+
+            renderDownloads(downloadsList);
+            updateDownloadsPagination();
         } catch (err) {
             showToast(`Failed to load downloads: ${err.message}`, "error");
         }
     }
 
-    function applyDownloadsFilterAndSort() {
-        let items = downloadStatusFilter === "all"
-            ? [...downloadsList]
-            : downloadsList.filter(item => (item.status || "").toLowerCase() === downloadStatusFilter);
+    function updateDownloadsPagination() {
+        const prevBtn = document.getElementById("downloads-prev-page");
+        const nextBtn = document.getElementById("downloads-next-page");
+        const pageInfo = document.getElementById("downloads-page-info");
 
-        items.sort((a, b) => {
-            let va = a[downloadSortField] ?? "";
-            let vb = b[downloadSortField] ?? "";
-            if (typeof va === "string") {
-                const cmp = va.localeCompare(String(vb));
-                return downloadSortDir === "asc" ? cmp : -cmp;
-            }
-            return downloadSortDir === "asc" ? va - vb : vb - va;
-        });
+        const totalPages = Math.max(1, Math.ceil(downloadTotal / DOWNLOAD_PAGE_SIZE));
+        const currentPage = Math.floor(downloadOffset / DOWNLOAD_PAGE_SIZE) + 1;
 
-        renderDownloads(items);
+        if (prevBtn) prevBtn.disabled = downloadOffset <= 0;
+        if (nextBtn) nextBtn.disabled = downloadOffset + DOWNLOAD_PAGE_SIZE >= downloadTotal;
+        if (pageInfo) {
+            pageInfo.textContent = downloadTotal
+                ? `Page ${currentPage} of ${totalPages} · ${downloadTotal} total`
+                : "";
+        }
     }
     function bytesToMB(bytes, decimals = 2) {
         if (bytes === 0) return '0.00 MB';
@@ -3589,19 +3617,21 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!downloadsBody) return; // Exit safely if the downloads tab isn't active/loaded
 
         if (!items.length) {
-            downloadsBody.innerHTML = `<tr><td colspan="7" class="empty-state">No matching download tasks.</td></tr>`;
+            downloadsBody.innerHTML = `<tr><td colspan="10" class="empty-state">No matching download tasks.</td></tr>`;
             if (downloadsCount) downloadsCount.textContent = "";
             syncDownloadEventStreams();
             return;
         }
 
         if (downloadsCount) {
-            downloadsCount.textContent = `${items.length} / ${downloadsList.length} items`;
+            const first = downloadOffset + 1;
+            const last = downloadOffset + items.length;
+            downloadsCount.textContent = `${first}-${last} of ${downloadTotal} items`;
         }
 
         downloadsBody.innerHTML = items.map((item, idx) => `
             <tr class="download-row" data-download-entry="${escapeHtml(item.id)}">
-                <td>${idx + 1}</td>
+                <td>${downloadOffset + idx + 1}</td>
                 <td class="col-thumb">
                     <!-- item.thumbnail is a base64 image -->
                     <img class="download-thumb-img" src="${item.thumbnail ? `data:image/jpg;base64,${item.thumbnail}` : THUMB_PLACEHOLDER}" alt="thumb" loading="lazy"/>
@@ -3756,21 +3786,37 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
-    // Download Table Controls
+    // Download Table Controls — filtering/sorting happens server-side now,
+    // so every control change resets to the first page and refetches.
     document.getElementById("downloads-status-filter")?.addEventListener("change", (e) => {
         downloadStatusFilter = e.target.value;
-        applyDownloadsFilterAndSort();
+        downloadOffset = 0;
+        fetchDownloads();
     });
 
     document.getElementById("downloads-sort")?.addEventListener("change", (e) => {
         downloadSortField = e.target.value;
-        applyDownloadsFilterAndSort();
+        downloadOffset = 0;
+        fetchDownloads();
     });
 
     document.getElementById("downloads-sort-dir")?.addEventListener("click", (e) => {
         downloadSortDir = downloadSortDir === "asc" ? "desc" : "asc";
         e.target.innerHTML = downloadSortDir === "asc" ? "&#8593; Asc" : "&#8595; Desc";
-        applyDownloadsFilterAndSort();
+        downloadOffset = 0;
+        fetchDownloads();
+    });
+
+    document.getElementById("downloads-prev-page")?.addEventListener("click", () => {
+        if (downloadOffset <= 0) return;
+        downloadOffset = Math.max(0, downloadOffset - DOWNLOAD_PAGE_SIZE);
+        fetchDownloads();
+    });
+
+    document.getElementById("downloads-next-page")?.addEventListener("click", () => {
+        if (downloadOffset + DOWNLOAD_PAGE_SIZE >= downloadTotal) return;
+        downloadOffset += DOWNLOAD_PAGE_SIZE;
+        fetchDownloads();
     });
 
     window.markDownloadComplete = async (id) => {

@@ -1520,6 +1520,19 @@ body {
     gap: 8px;
 }
 
+.downloads-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 10px 0 4px;
+}
+
+.downloads-pagination .btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
 .badge-original {
     background: #2d7d3a;
     color: #fff;
